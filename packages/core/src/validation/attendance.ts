@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parseClock } from '../attendance/shift';
+import { parseClock, thresholdProblems, type ShiftTimes } from '../attendance/shift';
 import { weeklyOffDaysSchema } from './leave';
 
 /**
@@ -13,25 +13,45 @@ import { weeklyOffDaysSchema } from './leave';
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'A time, as HH:MM on the 24-hour clock');
 
+const workMinutes = z.number().int('Whole minutes').min(1, 'At least a minute').max(1440, 'At most a day');
+
 const shiftFields = {
   name: z.string().trim().min(1, 'Name it').max(60),
   startTime: clock,
   endTime: clock,
-  /** How late an arrival may be and still count as on time. */
+  /** How far an arrival or a departure may slip and still count as on time. */
   graceMinutes: z.number().int().min(0, 'Zero or more minutes').max(120, 'At most two hours'),
+  /** Worked minutes, first punch to last, that make a full day (TR-11). */
+  fullDayMinutes: workMinutes,
+  /** ... and half of one. Less than this is absent. */
+  halfDayMinutes: workMinutes,
 };
 
-function refineTimes(shift: { startTime?: string | undefined; endTime?: string | undefined }, ctx: z.RefinementCtx): void {
-  if (!shift.startTime || !shift.endTime) return;
-  try {
+interface ShiftDraft {
+  startTime?: string | undefined;
+  endTime?: string | undefined;
+  fullDayMinutes?: number | undefined;
+  halfDayMinutes?: number | undefined;
+}
+
+function refineTimes(shift: ShiftDraft, ctx: z.RefinementCtx): void {
+  let times: ShiftTimes | null = null;
+  if (shift.startTime && shift.endTime) {
+    try {
+      times = { startMinute: parseClock(shift.startTime), endMinute: parseClock(shift.endTime) };
+    } catch {
+      // The regex above has already said what is wrong with the time.
+    }
     // An end at the start would be a 24-hour shift, or a typo; either way it
     // leaves no gap between one day's shift and the next to decide whose a
     // punch is (attendanceDateOf).
-    if (parseClock(shift.startTime) === parseClock(shift.endTime)) {
+    if (times && times.startMinute === times.endMinute) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['endTime'], message: 'Ends when it starts' });
+      times = null;
     }
-  } catch {
-    // The regex above has already said what is wrong with the time.
+  }
+  for (const p of thresholdProblems(times, shift)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [p.field], message: p.message });
   }
 }
 
@@ -41,11 +61,16 @@ function refineTimes(shift: { startTime?: string | undefined; endTime?: string |
  *
  * The code, like a leave type's, is what reports and rosters match on: short,
  * upper case, never edited once created.
+ *
+ * Left out, the full- and half-day thresholds default from the shift's length
+ * (core defaultDayThresholds): nine hours gives eight and four.
  */
 export const createShiftSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{0,9}$/, 'Letters and digits, up to 10, e.g. GEN'),
   ...shiftFields,
   graceMinutes: shiftFields.graceMinutes.default(15),
+  fullDayMinutes: shiftFields.fullDayMinutes.optional(),
+  halfDayMinutes: shiftFields.halfDayMinutes.optional(),
 }).strict().superRefine(refineTimes);
 export type CreateShiftInput = z.infer<typeof createShiftSchema>;
 

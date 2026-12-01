@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Plus } from 'lucide-react';
 import type { z } from 'zod';
-import { DEFAULT_SHIFT, createShiftSchema, formatClock, updateShiftSchema } from '@peoplepulse/core';
+import { DEFAULT_SHIFT, createShiftSchema, formatClock, formatDuration, updateShiftSchema } from '@peoplepulse/core';
 import { ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +10,7 @@ import { Field } from '@/components/ui/field';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { problem } from '@/features/leave/format';
 import { useCreateShift, useMakeDefaultShift, useShifts, useUpdateShift, type Shift } from './api/attendance';
-import { hoursAndMinutes } from './format';
+import { durationInput, hoursAndMinutes, parseDurationInput } from './format';
 
 /**
  * Shifts (`attendance.manage`, ATT-04): the hours this company works. Who works
@@ -48,8 +48,9 @@ export function ShiftSettings() {
             )}
           </CardTitle>
           <CardDescription>
-            A shift that ends at or before it starts runs overnight, and its punches count on the day it began. New
-            times apply to every day the shift is rostered on, until that month&apos;s attendance is locked.
+            A shift that ends at or before it starts runs overnight, and its punches count on the day it began. A day
+            is present from the full-day hours, first punch to last, and half from the half-day hours; less is absent.
+            Changes apply to every day the shift is rostered on, until that month&apos;s attendance is locked.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -66,7 +67,7 @@ export function ShiftSettings() {
               <table className="w-full text-sm">
                 <thead className="border-b bg-muted/50">
                   <tr>
-                    {['Shift', 'Hours', 'Grace', ''].map((h, i) => (
+                    {['Shift', 'Hours', 'Grace', 'Full / half day', ''].map((h, i) => (
                       <th key={i} className="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">{h}</th>
                     ))}
                   </tr>
@@ -87,6 +88,7 @@ export function ShiftSettings() {
                         </span>
                       </td>
                       <td className="tabular px-3 py-2">{s.graceMinutes} min</td>
+                      <td className="tabular px-3 py-2">{formatDuration(s.fullDayMinutes)} / {formatDuration(s.halfDayMinutes)}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-right">
                         {!s.isDefault && s.isActive && (
                           <Button size="sm" variant="ghost" disabled={makeDefault.isPending} onClick={() => makeDefault.mutate(s.id)}>
@@ -118,11 +120,24 @@ function ShiftForm({ shift, onDone }: { shift?: Shift; onDone: () => void }) {
   function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+    const fullDayMinutes = parseDurationInput(String(f.get('fullDay') ?? ''));
+    const halfDayMinutes = parseDurationInput(String(f.get('halfDay') ?? ''));
+    const unreadable = Object.fromEntries([
+      ...(Number.isNaN(fullDayMinutes) ? [['fullDayMinutes', 'Hours, like 8:00']] : []),
+      ...(Number.isNaN(halfDayMinutes) ? [['halfDayMinutes', 'Hours, like 4:00']] : []),
+    ]);
+    if (Object.keys(unreadable).length > 0) {
+      setErrors(unreadable);
+      return;
+    }
     const common = {
       name: String(f.get('name') ?? ''),
       startTime: String(f.get('startTime') ?? ''),
       endTime: String(f.get('endTime') ?? ''),
       graceMinutes: Number(f.get('graceMinutes') || 0),
+      // Left blank on a new shift, the server sets them from its length.
+      ...(fullDayMinutes !== undefined && { fullDayMinutes }),
+      ...(halfDayMinutes !== undefined && { halfDayMinutes }),
     };
 
     // The same schemas the API validates with, so the browser cannot accept
@@ -169,8 +184,14 @@ function ShiftForm({ shift, onDone }: { shift?: Shift; onDone: () => void }) {
         <Field label="Ends" required error={errors['endTime']} hint="At or before the start runs overnight">
           <Input name="endTime" type="time" defaultValue={shift?.endTime ?? formatClock(DEFAULT_SHIFT.endMinute)} />
         </Field>
-        <Field label="Grace (minutes)" error={errors['graceMinutes']} hint="How late still counts as on time">
+        <Field label="Grace (minutes)" error={errors['graceMinutes']} hint="How late an arrival, or early a departure, still counts as on time">
           <Input name="graceMinutes" type="number" min="0" max="120" defaultValue={shift?.graceMinutes ?? DEFAULT_SHIFT.graceMinutes} />
+        </Field>
+        <Field label="Full day (hours)" error={errors['fullDayMinutes']} hint={shift ? 'First punch to last' : 'Blank: the shift less an hour'}>
+          <Input name="fullDay" inputMode="numeric" placeholder="8:00" defaultValue={shift ? durationInput(shift.fullDayMinutes) : ''} />
+        </Field>
+        <Field label="Half day (hours)" error={errors['halfDayMinutes']} hint={shift ? 'Less than this is absent' : 'Blank: half a full day'}>
+          <Input name="halfDay" inputMode="numeric" placeholder="4:00" defaultValue={shift ? durationInput(shift.halfDayMinutes) : ''} />
         </Field>
       </div>
       {shift && (

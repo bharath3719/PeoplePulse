@@ -53,6 +53,57 @@ export function shiftLengthMinutes(shift: ShiftTimes): number {
 }
 
 /**
+ * How long a day's work has to be to count as a full day, and as half of one
+ * (TR-11). Per shift, because six hours is most of a short shift and not much
+ * of a long one.
+ */
+export interface DayThresholds {
+  readonly fullDayMinutes: number;
+  readonly halfDayMinutes: number;
+}
+
+/**
+ * Thresholds for a shift nobody has set them for: the shift less an hour for a
+ * meal break, and half of that. 09:30-18:30 gives 8h and 4h, the figures most
+ * Indian offices already use. They are a default HR changes, not a rule of any
+ * Act.
+ */
+export function defaultDayThresholds(shift: ShiftTimes): DayThresholds {
+  const length = shiftLengthMinutes(shift);
+  const fullDayMinutes = length > 120 ? length - 60 : length;
+  return { fullDayMinutes, halfDayMinutes: Math.max(1, Math.floor(fullDayMinutes / 2)) };
+}
+
+/**
+ * What is wrong with a shift's thresholds, given whatever of them is known: a
+ * half day longer than a full one, or a full day longer than the shift (nobody
+ * could ever work one). Shared by the form's schema and by a change to one
+ * field of an existing shift, which has to be checked against the rest of it.
+ */
+export function thresholdProblems(
+  times: ShiftTimes | null,
+  thresholds: { fullDayMinutes?: number | undefined; halfDayMinutes?: number | undefined },
+): { field: 'fullDayMinutes' | 'halfDayMinutes'; message: string }[] {
+  const problems: { field: 'fullDayMinutes' | 'halfDayMinutes'; message: string }[] = [];
+  const { fullDayMinutes: full, halfDayMinutes: half } = thresholds;
+  if (times && full !== undefined && full > shiftLengthMinutes(times)) {
+    problems.push({ field: 'fullDayMinutes', message: `Longer than the shift, which is ${formatDuration(shiftLengthMinutes(times))}` });
+  }
+  if (full !== undefined && half !== undefined && half > full) {
+    problems.push({ field: 'halfDayMinutes', message: 'Longer than a full day' });
+  }
+  return problems;
+}
+
+/** 540 -> "9h", 510 -> "8h 30m", 22 -> "22m". */
+export function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}m`;
+  return m === 0 ? `${h}h` : `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+/**
  * The shift someone was rostered on for an attendance date. Null when there is
  * none: no roster entry, and the company has no default shift.
  */
@@ -86,15 +137,42 @@ export type ShiftResolver = (date: IstDate) => ShiftTimes | null;
 export function attendanceDateOf(instant: Date, shiftOn: ShiftResolver): IstDate {
   const date = toIstDate(instant);
   const yesterday = addDays(date, -1);
-  const previous = shiftOn(yesterday);
-  if (!previous) return date;
+  return istMinutesOfDay(instant) < handoverMinute(shiftOn(yesterday), shiftOn(date)) ? yesterday : date;
+}
 
+/**
+ * The instant an attendance day stops taking punches: from then on, a punch
+ * belongs to the next day. It is the boundary `attendanceDateOf` files by, so a
+ * day is never judged while a punch could still be filed under it.
+ *
+ *   Day shift 09:30-18:30, the same tomorrow: 02:00 tomorrow.
+ *   Night shift 22:00-06:00, the same tomorrow: 14:00 tomorrow.
+ *   No shift today: midnight. Punches go by the calendar.
+ */
+export function attendanceDayEnds(date: IstDate, shiftOn: ShiftResolver): Date {
+  const next = addDays(date, 1);
+  // A punch is never filed under tomorrow, so a boundary before midnight still
+  // leaves the rest of today's calendar date with today.
+  const minute = Math.max(0, handoverMinute(shiftOn(date), shiftOn(next)));
+  return new Date(istMidnight(next).getTime() + minute * 60_000);
+}
+
+/** The instant an IST date begins. */
+export function istMidnight(date: IstDate): Date {
+  return new Date(`${date}T00:00:00+05:30`);
+}
+
+/**
+ * Minutes after a date's IST midnight before which a punch is the tail of the
+ * previous day's shift: the midpoint of the gap between `previous` ending and
+ * `today` starting. Zero or less means no punch on the date is. There is one
+ * implementation, used both to file punches and to know when a day is over.
+ */
+function handoverMinute(previous: ShiftTimes | null, today: ShiftTimes | null): number {
+  if (!previous) return 0;
   // Both measured in minutes from today's IST midnight; yesterday's end is
   // negative when it ended before midnight.
   const previousEnd = crossesMidnight(previous) ? previous.endMinute : previous.endMinute - MINUTES_PER_DAY;
-  const today = shiftOn(date);
   const nextStart = today ? today.startMinute : MINUTES_PER_DAY;
-  const boundary = nextStart > previousEnd ? (previousEnd + nextStart) / 2 : previousEnd;
-
-  return istMinutesOfDay(instant) < boundary ? yesterday : date;
+  return nextStart > previousEnd ? (previousEnd + nextStart) / 2 : previousEnd;
 }

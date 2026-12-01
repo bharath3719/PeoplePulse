@@ -1,7 +1,7 @@
 import { Injectable, Inject, ConflictException, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq, ne } from 'drizzle-orm';
 import { shift, withTenant, type Database, type NewShift } from '@peoplepulse/db';
-import { DEFAULT_SHIFT, parseClock, type Actor } from '@peoplepulse/core';
+import { DEFAULT_SHIFT, defaultDayThresholds, parseClock, thresholdProblems, type Actor } from '@peoplepulse/core';
 import { DB } from '../../platform/database/database.module';
 import { AuditService } from '../../platform/audit/audit.service';
 import { validationFailed } from '../../platform/validation/zod.pipe';
@@ -37,20 +37,31 @@ export class ShiftService {
       const [taken] = await tx.select({ id: shift.id }).from(shift).where(eq(shift.code, input.code));
       if (taken) throw validationFailed([{ field: 'code', message: `${input.code} is already a shift here` }]);
 
+      const times = { startMinute: parseClock(input.startTime), endMinute: parseClock(input.endTime) };
+      // Whatever HR leaves out comes from the shift's length. One given without
+      // the other still has to fit beside the default it is paired with.
+      const thresholds = {
+        ...defaultDayThresholds(times),
+        ...(input.fullDayMinutes !== undefined && { fullDayMinutes: input.fullDayMinutes }),
+        ...(input.halfDayMinutes !== undefined && { halfDayMinutes: input.halfDayMinutes }),
+      };
+      const problems = thresholdProblems(times, thresholds);
+      if (problems.length > 0) throw validationFailed(problems);
+
       const [existingDefault] = await tx.select({ id: shift.id }).from(shift).where(eq(shift.isDefault, true));
       const [created] = await tx.insert(shift).values({
         tenantId: actor.tenantId,
         code: input.code,
         name: input.name,
-        startMinute: parseClock(input.startTime),
-        endMinute: parseClock(input.endTime),
+        ...times,
+        ...thresholds,
         graceMinutes: input.graceMinutes,
         isDefault: !existingDefault,
         createdBy: actor.userId,
       }).returning();
 
       await this.audit.record(tx, actor, {
-        entity: 'shift', entityId: created!.id, action: 'CREATE', after: { ...input, isDefault: created!.isDefault },
+        entity: 'shift', entityId: created!.id, action: 'CREATE', after: { ...input, ...thresholds, isDefault: created!.isDefault },
       });
       return toShiftView(created!);
     });
@@ -70,6 +81,12 @@ export class ShiftService {
       const endMinute = input.endTime !== undefined ? parseClock(input.endTime) : current.endMinute;
       // The schema checks this when both times are sent; a PATCH may carry one.
       if (startMinute === endMinute) throw validationFailed([{ field: 'endTime', message: 'Ends when it starts' }]);
+      // Checked against the shift as it will be: shortening the hours can leave
+      // a full day nobody could work.
+      const fullDayMinutes = input.fullDayMinutes ?? current.fullDayMinutes;
+      const halfDayMinutes = input.halfDayMinutes ?? current.halfDayMinutes;
+      const problems = thresholdProblems({ startMinute, endMinute }, { fullDayMinutes, halfDayMinutes });
+      if (problems.length > 0) throw validationFailed(problems);
 
       if (input.isActive === false && current.isDefault) {
         throw new ConflictException({
@@ -84,6 +101,8 @@ export class ShiftService {
         ...(input.isActive !== undefined && { isActive: input.isActive }),
         startMinute,
         endMinute,
+        fullDayMinutes,
+        halfDayMinutes,
         updatedAt: new Date(),
       }).where(eq(shift.id, id)).returning();
 

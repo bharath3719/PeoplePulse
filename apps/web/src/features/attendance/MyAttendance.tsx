@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Clock, LogIn, LogOut, Settings2 } from 'lucide-react';
-import { toIstDate } from '@peoplepulse/core';
+import { formatDuration, toIstDate } from '@peoplepulse/core';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Can, usePermissions } from '@/features/auth/permissions';
@@ -79,10 +79,15 @@ function PunchCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center justify-between gap-4">
-        <div className="text-sm">
+        <div className="space-y-1 text-sm">
           {today.punches.length === 0
             ? <span className="text-muted-foreground">No punches yet.</span>
             : <Punches punches={today.punches} />}
+          {today.lateMinutes > 0 && (
+            <p className="figures text-xs text-warning">
+              In {formatDuration(today.lateMinutes)} after the shift started{today.shift ? ` (${today.shift.graceMinutes} min grace)` : ''}
+            </p>
+          )}
         </div>
         <div className="flex flex-col items-end gap-1">
           <Button

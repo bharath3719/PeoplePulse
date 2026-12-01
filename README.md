@@ -2,7 +2,7 @@
 
 Cloud HRMS for Indian SMBs (10–200 employees). Core HR, Attendance, Leave, India-statutory Payroll, ATS, Performance, and L&D in one multi-tenant platform.
 
-**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — has begun:** shifts, rosters and punching in and out from the browser. 350 tests green.
+**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — is under way:** shifts, rosters, punching in and out from the browser, and each day derived to present, half, absent or leave. 390 tests green.
 
 ---
 
@@ -48,6 +48,7 @@ Two rules that are not negotiable, because violating either is a compliance defe
 - [ADR-007](docs/decisions/ADR-007-leave-is-a-ledger.md) — Leave before Attendance; **a balance is the sum of an append-only ledger, in integer hundredths of a day.**
 - [ADR-008](docs/decisions/ADR-008-closing-a-leave-year.md) — closing a leave year: **carry → encash → lapse by per-type limits**, as a re-runnable close that reports what it will not guess at.
 - [ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md) — shifts, rosters, punches: **a punch is append-only and timed by the server, and belongs to the nearer shift**; a roster's weekly offs are leave's too.
+- [ADR-010](docs/decisions/ADR-010-day-derivation.md) — day derivation: **what a day comes to is derived when it is read, never stored while its month is open**; a day is two halves, and pay follows from them.
 - [ENGINEERING-STANDARDS.md](docs/ENGINEERING-STANDARDS.md) — RBAC by permission (never by role), structure, styling, testing.
 - [OPEN.md](docs/decisions/OPEN.md) — **everything still undecided**, grouped by what it blocks. Nothing blocks the slices built so far; the next gate is the first deploy (D-6).
 
@@ -57,7 +58,7 @@ Two rules that are not negotiable, because violating either is a compliance defe
 npm install
 cp .env.example .env          # fill in your Postgres password
 npm run db:migrate            # schema + RLS policies + the peoplepulse_app role
-npm test                      # 350 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 22 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
+npm test                      # 390 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 29 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
 
 npm run dev:api               # :3000/api/v1
 npm run dev:web               # :5173, proxies /api to the API
@@ -331,10 +332,33 @@ Four rules for punches:
   00:40 punch-out under the evening it ended. The date is worked out when punches are read, never stored, so
   correcting a roster moves the punch.
 
+**What a day comes to is derived when it is read** (TR-11, [ADR-010](docs/decisions/ADR-010-day-derivation.md)):
+present, half day, absent, missed punch, on leave, holiday or weekly off, with first in, last out, hours worked,
+minutes late and early, and how much of the day is paid. There is no `attendance_day` table while a month is open.
+Every input can change after the day (a corrected roster, leave approved late, a holiday declared, a missed punch put
+right), so a stored answer would need invalidating from five places, and the one that was missed would be a wrong
+LOP. Core `deriveDay` is a pure function of the day's facts, and the month lock (ATT-09) will store its answer once,
+for payroll. Five rules:
+
+- **A day is two halves**, the morning and afternoon leave is taken in, each worked, on paid or unpaid leave, off, or
+  absent. Pay follows from the halves in hundredths of a day, so a morning's CL and an afternoon at work make a full
+  paid day.
+- **Hours are first punch to last, against the shift's thresholds.** Each shift now has a full-day and a half-day
+  length. Left out, they default to the shift less an hour and half of that, 8h and 4h for the standard day.
+  Migration 0009 gives existing shifts the same.
+- **Late and early are recorded, not charged.** They are measured past the shift's grace, now at both ends, and only
+  for a half that was worked, so a half day isn't also "early" and ATT-06's penalties won't charge it twice.
+- **One punch is a missed punch,** counted absent and labelled as such until a regularization supplies the other.
+- **A day isn't judged while it can still take a punch.** It stays open until the same midpoint that files punches,
+  02:00 for a day shift. At 10:00, no punch yet is not "absent", and a late arrival shows on the punch card at once.
+
+The calendar shows the server's verdict for each day, the month's payable and LOP days, and why any day came out as
+it did.
+
 ### Still to come in Slice 3
 
-Day derivation (present / absent / late / half, TR-11), missed-punch requests (ATT-05), the daily dashboard
-(ATT-08), and the month lock payroll will read (ATT-09). Open questions are in [OPEN.md](docs/decisions/OPEN.md)
+Missed-punch requests (ATT-05), the daily dashboard (ATT-08), and the month lock payroll will read (ATT-09).
+Open questions are in [OPEN.md](docs/decisions/OPEN.md)
 §"Raised by Slice 3": alternate-Saturday offs (D-27), managers rostering their teams (D-28), and whether the
 midpoint rule is enough (D-29). The geo-fenced selfie punch waits on hosting, storage and the mobile app.
 

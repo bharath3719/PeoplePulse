@@ -313,8 +313,19 @@ know is intent: a night-shift worker punching in at 13:30 is filed under last ni
 often offer a per-shift window instead ("punches from 2 hours before start belong to this shift"). Revisit if
 pilots punch at odd hours often enough to matter.
 
-**Also not in this part of Slice 3, and not decisions so much as work:** day derivation into `attendance_day`
-(TR-11: present / absent / half / late from punches, roster, approved leave and holidays); regularization
+### D-30 — Hours worked: first punch to last, or net of breaks?
+
+Built ([ADR-010](ADR-010-day-derivation.md)): a day's hours run from the first punch to the last, and breaks
+punched in between are not taken off. The full-day threshold defaults to the shift less an hour to allow for a meal
+break. Some companies want net hours instead (the sum of each IN→OUT pair), so a two-hour lunch costs two hours.
+That needs reliable directions, which biometric devices don't always give, and a rule for an unpaired punch in the
+middle of the day. Revisit when a pilot asks for it, or when biometric import (ATT-03) shows how good device
+directions really are.
+
+**Built since:** day derivation (TR-11, [ADR-010](ADR-010-day-derivation.md), 2-Dec-2026). Each day is
+derived when it is read, never stored while its month is open, against per-shift full- and half-day thresholds.
+
+**Also not in this part of Slice 3, and not decisions so much as work:** regularization
 requests (ATT-05); the daily dashboard (ATT-08); the month lock that payroll reads (ATT-09, TR-12); late/early
 rules and penalties (ATT-06); overtime (ATT-07); WFH / on-duty (ATT-10); the geo-fenced selfie punch (ATT-01,
 waiting on D-6, D-7 and D-13); biometric devices (ATT-03, Phase 2); and the worker running derivation nightly.
@@ -346,3 +357,4 @@ waiting on D-6, D-7 and D-13); biometric devices (ATT-03, Phase 2); and the work
 | — | Phase 1 order; leave model | **Leave before Attendance.** Append-only ledger in **integer hundredths of a day**; debited at approval; half days as sessions. | [ADR-007](ADR-007-leave-is-a-ledger.md) |
 | D-25 | Leave year-end | Per-type **carry → encash → lapse** limits; a re-runnable, previewable close that writes ledger entries and reports what it would not guess at. | [ADR-008](ADR-008-closing-a-leave-year.md) |
 | — | Shifts, rosters, punches | Shift = start/end minutes, overnight when end ≤ start; roster = timeline of start-dated entries that also sets leave's weekly offs; punch = append-only, server-timed, filed under the nearer shift. | [ADR-009](ADR-009-shifts-rosters-punches.md) |
+| — | Day derivation (TR-11) | **No `attendance_day` table while a month is open**: each day is derived when read, as two halves whose outcomes set pay; per-shift full/half-day thresholds; one punch is MISSED_PUNCH; a day is OPEN until it stops taking punches. The month lock stores the answer. Corrects the TRD's nightly table. | [ADR-010](ADR-010-day-derivation.md) |

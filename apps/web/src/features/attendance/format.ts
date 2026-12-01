@@ -23,6 +23,22 @@ export function describeWeeklyOffs(days: readonly number[]): string {
   return `${days.map((d) => WEEKDAYS[d]!.slice(0, 3)).join(', ')} off`;
 }
 
+/** 480 -> "8:00", the way the shift form shows a length of time. */
+export function durationInput(minutes: number): string {
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+/**
+ * "8:00", "7:30" or "8" -> minutes. Blank is undefined (leave it to the
+ * server's default); anything else unreadable is NaN, for the form to refuse.
+ */
+export function parseDurationInput(value: string): number | undefined {
+  const text = value.trim();
+  if (text === '') return undefined;
+  const match = /^(\d{1,2})(?::([0-5]\d))?$/.exec(text);
+  return match ? Number(match[1]) * 60 + Number(match[2] ?? 0) : Number.NaN;
+}
+
 /** "2h 05m" from minutes. */
 export function hoursAndMinutes(minutes: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;

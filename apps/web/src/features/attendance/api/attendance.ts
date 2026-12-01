@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AssignRosterInput, CreateShiftInput, PunchDirection, PunchInput, UpdateShiftInput,
+  AssignRosterInput, CreateShiftInput, DayStatus, HalfOutcome, PunchDirection, PunchInput, UpdateShiftInput,
 } from '@peoplepulse/core';
 import { api } from '@/lib/api';
 
 /**
  * Times of day arrive as "HH:MM" in IST; punches as ISO instants, shown in IST
- * (format.ts). Which day a punch belongs to is the server's answer — the page
- * never works it out, so it cannot disagree with what day derivation will read.
+ * (format.ts). Which day a punch belongs to, and what a day came to, are the
+ * server's answers. The page never works either out, so it cannot disagree
+ * with what payroll will read.
  */
 
 export interface ShiftRef {
@@ -16,10 +17,12 @@ export interface ShiftRef {
   name: string;
   startTime: string;
   endTime: string;
+  graceMinutes: number;
+  fullDayMinutes: number;
+  halfDayMinutes: number;
 }
 
 export interface Shift extends ShiftRef {
-  graceMinutes: number;
   crossesMidnight: boolean;
   lengthMinutes: number;
   isDefault: boolean;
@@ -49,12 +52,31 @@ export interface Punch {
   source: 'WEB' | 'MOBILE' | 'BIOMETRIC' | 'IMPORT';
 }
 
+export interface LeaveOnHalf {
+  code: string;
+  paid: boolean;
+}
+
+/** One attendance day: its facts, and what the server derived from them (TR-11). */
 export interface AttendanceDay {
   date: string;
   shift: ShiftRef | null;
   weeklyOff: boolean;
   holiday: string | null;
+  /** Approved leave on [morning, afternoon]. */
+  leave: [LeaveOnHalf | null, LeaveOnHalf | null];
   punches: Punch[];
+
+  status: DayStatus;
+  halves: [HalfOutcome, HalfOutcome] | null;
+  firstIn: string | null;
+  lastOut: string | null;
+  workMinutes: number;
+  lateMinutes: number;
+  earlyMinutes: number;
+  /** Hundredths of a day. */
+  payable: number;
+  lop: number;
 }
 
 export interface PunchStatus {

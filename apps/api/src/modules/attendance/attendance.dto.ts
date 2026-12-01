@@ -1,4 +1,7 @@
-import { crossesMidnight, formatClock, shiftLengthMinutes, type PunchDirection } from '@peoplepulse/core';
+import {
+  crossesMidnight, formatClock, shiftLengthMinutes,
+  type DayStatus, type DerivedDay, type HalfOutcome, type Halves, type LeaveOnHalf, type PunchDirection,
+} from '@peoplepulse/core';
 import type { PunchEvent, Shift } from '@peoplepulse/db';
 import type { RosterRow } from './attendance-access';
 
@@ -15,16 +18,20 @@ export {
   type CreateShiftInput, type UpdateShiftInput, type AssignRosterInput, type PunchInput, type PunchRangeInput,
 } from '@peoplepulse/core';
 
+/** A shift's hours and the rules a day on it is judged by, so a day can say why it came out as it did. */
 export interface ShiftRef {
   id: string;
   code: string;
   name: string;
   startTime: string;
   endTime: string;
+  graceMinutes: number;
+  /** Worked minutes, first punch to last, that make a full day; and a half (TR-11). */
+  fullDayMinutes: number;
+  halfDayMinutes: number;
 }
 
 export interface ShiftView extends ShiftRef {
-  graceMinutes: number;
   /** Ends the morning after it starts. Derived from the times; never stored. */
   crossesMidnight: boolean;
   lengthMinutes: number;
@@ -39,13 +46,15 @@ export function toShiftRef(row: Shift): ShiftRef {
     name: row.name,
     startTime: formatClock(row.startMinute),
     endTime: formatClock(row.endMinute),
+    graceMinutes: row.graceMinutes,
+    fullDayMinutes: row.fullDayMinutes,
+    halfDayMinutes: row.halfDayMinutes,
   };
 }
 
 export function toShiftView(row: Shift): ShiftView {
   return {
     ...toShiftRef(row),
-    graceMinutes: row.graceMinutes,
     crossesMidnight: crossesMidnight(row),
     lengthMinutes: shiftLengthMinutes(row),
     isDefault: row.isDefault,
@@ -91,9 +100,9 @@ export function toPunchView(row: PunchEvent): PunchView {
 }
 
 /**
- * One attendance day: the shift it was rostered on and the punches that belong
- * to it. Raw — whether that makes the day present, late or half is day
- * derivation's to say (TR-11), from these same rows.
+ * One attendance day: the facts about it, and what it came to (TR-11, core
+ * attendance/day.ts). Derived each time it is read, never stored while its
+ * month is open (ADR-010).
  */
 export interface AttendanceDayView {
   date: string;
@@ -101,7 +110,51 @@ export interface AttendanceDayView {
   weeklyOff: boolean;
   /** The holiday's name, where one falls on this day at the person's location. */
   holiday: string | null;
+  /** Approved leave on each half, [FIRST, SECOND]: the type's code, and whether it is paid. */
+  leave: Halves<LeaveOnHalf | null>;
   punches: PunchView[];
+
+  status: DayStatus;
+  /** What each half came to; null while the day is OPEN or outside employment. */
+  halves: Halves<HalfOutcome> | null;
+  /** The earliest punch and, where there is more than one, the latest. By time, not direction. */
+  firstIn: string | null;
+  lastOut: string | null;
+  workMinutes: number;
+  lateMinutes: number;
+  earlyMinutes: number;
+  /** Hundredths of a day, as leave counts: 100, 50 or 0. */
+  payable: number;
+  lop: number;
+}
+
+export function toDayView(day: {
+  date: string;
+  shift: Shift | null;
+  weeklyOff: boolean;
+  holiday: string | null;
+  leave: Halves<LeaveOnHalf | null>;
+  punches: readonly PunchEvent[];
+  derived: DerivedDay;
+}): AttendanceDayView {
+  const { derived } = day;
+  return {
+    date: day.date,
+    shift: day.shift ? toShiftRef(day.shift) : null,
+    weeklyOff: day.weeklyOff,
+    holiday: day.holiday,
+    leave: day.leave,
+    punches: day.punches.map(toPunchView),
+    status: derived.status,
+    halves: derived.halves,
+    firstIn: derived.firstIn?.toISOString() ?? null,
+    lastOut: derived.lastOut?.toISOString() ?? null,
+    workMinutes: derived.workMinutes,
+    lateMinutes: derived.lateMinutes,
+    earlyMinutes: derived.earlyMinutes,
+    payable: derived.payable,
+    lop: derived.lop,
+  };
 }
 
 /** The punch card: today's attendance day, and which button comes next. */

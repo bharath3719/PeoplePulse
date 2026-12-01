@@ -43,8 +43,16 @@ export const shift = pgTable('shift', {
   name: text('name').notNull(),
   startMinute: smallint('start_minute').notNull(),
   endMinute: smallint('end_minute').notNull(),
-  /** How late an arrival may be and still count as on time (ATT-06 builds on it). */
+  /** How far an arrival or a departure may slip and still count as on time (ATT-06 builds on it). */
   graceMinutes: smallint('grace_minutes').notNull().default(15),
+  /**
+   * Day derivation (TR-11, core attendance/day.ts): worked minutes, first punch
+   * to last, that make a full day, and a half. Per shift, because six hours is
+   * most of a short shift and not much of a long one. Set from the shift's
+   * length when it is created (core defaultDayThresholds) unless HR gives them.
+   */
+  fullDayMinutes: smallint('full_day_minutes').notNull(),
+  halfDayMinutes: smallint('half_day_minutes').notNull(),
 
   isDefault: boolean('is_default').notNull().default(false),
   /** Inactive shifts take no new roster entries. Entries already made keep them. */
@@ -63,6 +71,11 @@ export const shift = pgTable('shift', {
   // is what decides which day a punch belongs to (attendanceDateOf).
   check('shift_not_empty_ck', sql`${t.startMinute} <> ${t.endMinute}`),
   check('shift_grace_ck', sql`${t.graceMinutes} between 0 and 120`),
+  // A half day no longer than a full one, and a full day nobody could fail to
+  // reach for want of hours in the shift.
+  check('shift_day_thresholds_ck', sql`${t.halfDayMinutes} between 1 and ${t.fullDayMinutes} and ${t.fullDayMinutes} <= case
+    when ${t.endMinute} > ${t.startMinute} then ${t.endMinute} - ${t.startMinute}
+    else 1440 - ${t.startMinute} + ${t.endMinute} end`),
   check('shift_default_active_ck', sql`${t.isActive} or not ${t.isDefault}`),
 ]);
 

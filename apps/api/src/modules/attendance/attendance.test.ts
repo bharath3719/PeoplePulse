@@ -345,6 +345,8 @@ describeIfDb('punching in and out', () => {
       ['2026-07-13', ['IN', 'OUT']],
     ]);
     expect(days[1]!.shift).toMatchObject({ code: 'NIGHT', startTime: '22:00', endTime: '06:00' });
+    // 21:55 to 06:10 is 8h15m against a 7h full day: one present night, not two broken days.
+    expect(days[1]).toMatchObject({ status: 'PRESENT', workMinutes: 495, lateMinutes: 0, payable: 100 });
   });
 
   it('records the server\'s time, not a time anyone chose', async () => {
@@ -373,6 +375,166 @@ describeIfDb('punching in and out', () => {
       ['2026-08-15', null, false],
       ['2026-08-14', 'Test holiday', false],
     ]);
+  });
+});
+
+describeIfDb('what each day comes to (TR-11)', () => {
+  /** Punch at an IST wall-clock time, by the server's (moved) clock. */
+  async function punchAt(person: Employee, wallClock: string, direction: 'IN' | 'OUT') {
+    now = ist(wallClock);
+    try {
+      await punches.punch(as(person), { direction });
+    } finally {
+      now = null;
+    }
+  }
+
+  async function typeId(code: string): Promise<string> {
+    const existing = (await policy.listTypes(hr())).find((t) => t.code === code);
+    if (existing) return existing.id;
+    return (await policy.addDefaultTypes(hr())).find((t) => t.code === code)!.id;
+  }
+
+  const approver = () => actorIn(acme, ['leave.view.all', 'leave.approve'], null);
+
+  async function approvedLeave(person: Employee, code: string, startDate: string, endDate: string, sessions: ['FIRST' | 'SECOND', 'FIRST' | 'SECOND']) {
+    const request = await leave.apply(as(person), {
+      leaveTypeId: await typeId(code), startDate, startSession: sessions[0], endDate, endSession: sessions[1],
+    });
+    await leave.decide(approver(), request.id, { decision: 'APPROVE' });
+    return request;
+  }
+
+  async function readDays(person: Employee, from: string, to: string, at = '2026-10-20 12:00') {
+    now = ist(at);
+    try {
+      const days = await punches.days(hr(), person.id, { from, to });
+      return new Map(days.map((d) => [d.date, d]));
+    } finally {
+      now = null;
+    }
+  }
+
+  it('reads a week from punches, leave, the roster and a holiday', async () => {
+    const ravi = await hire(acme);
+    await ledger.adjust(actorIn(acme, HR, null), {
+      employeeId: ravi.id, leaveTypeId: await typeId('CL'), calendarYear: 2026, kind: 'OPENING', days: 5, reason: 'test balance',
+    });
+    await policy.createHoliday(hr(), { date: '2026-10-12', name: 'Test holiday', locationId: bengaluru });
+
+    await punchAt(ravi, '2026-10-05 09:25', 'IN');  // Mon: a full day
+    await punchAt(ravi, '2026-10-05 18:40', 'OUT');
+    await punchAt(ravi, '2026-10-06 09:52', 'IN');  // Tue: late, still a full day
+    await punchAt(ravi, '2026-10-06 18:35', 'OUT');
+    await punchAt(ravi, '2026-10-07 09:30', 'IN');  // Wed: gone at two
+    await punchAt(ravi, '2026-10-07 14:00', 'OUT');
+    await punchAt(ravi, '2026-10-08 09:28', 'IN');  // Thu: never punched out
+    await approvedLeave(ravi, 'CL', '2026-10-09', '2026-10-09', ['FIRST', 'FIRST']); // Fri: morning off ...
+    await punchAt(ravi, '2026-10-09 14:05', 'IN');  // ... in after lunch
+    await punchAt(ravi, '2026-10-09 18:30', 'OUT');
+    await approvedLeave(ravi, 'LOP', '2026-10-10', '2026-10-10', ['FIRST', 'SECOND']); // Sat: unpaid
+    // Sun 11: the company's weekly off. Mon 12: the holiday.
+
+    const days = await readDays(ravi, '2026-10-05', '2026-10-12');
+    const summary = [...days.values()].reverse().map((d) => [d.date, d.status, d.halves, d.lateMinutes, d.payable, d.lop]);
+    expect(summary).toEqual([
+      ['2026-10-05', 'PRESENT', ['WORKED', 'WORKED'], 0, 100, 0],
+      ['2026-10-06', 'PRESENT', ['WORKED', 'WORKED'], 22, 100, 0],
+      ['2026-10-07', 'HALF_DAY', ['WORKED', 'ABSENT'], 0, 50, 50],
+      ['2026-10-08', 'MISSED_PUNCH', ['ABSENT', 'ABSENT'], 0, 0, 100],
+      ['2026-10-09', 'PRESENT', ['PAID_LEAVE', 'WORKED'], 0, 100, 0],
+      ['2026-10-10', 'ON_LEAVE', ['UNPAID_LEAVE', 'UNPAID_LEAVE'], 0, 0, 100],
+      ['2026-10-11', 'WEEKLY_OFF', ['OFF', 'OFF'], 0, 100, 0],
+      ['2026-10-12', 'HOLIDAY', ['OFF', 'OFF'], 0, 100, 0],
+    ]);
+    expect(days.get('2026-10-05')).toMatchObject({ workMinutes: 555, firstIn: ist('2026-10-05 09:25').toISOString() });
+    expect(days.get('2026-10-09')!.leave).toEqual([{ code: 'CL', paid: true }, null]);
+  });
+
+  it('changes a past day when leave for it is approved afterwards: nothing stored goes stale', async () => {
+    const ravi = await hire(acme);
+    await ledger.adjust(actorIn(acme, HR, null), {
+      employeeId: ravi.id, leaveTypeId: await typeId('CL'), calendarYear: 2026, kind: 'OPENING', days: 5, reason: 'test balance',
+    });
+    const day = async () => (await readDays(ravi, '2026-10-14', '2026-10-14')).get('2026-10-14');
+    expect(await day()).toMatchObject({ status: 'ABSENT', lop: 100 });
+
+    // Applied for after the day: while it waits for a decision it is not leave yet.
+    const request = await leave.apply(as(ravi), {
+      leaveTypeId: await typeId('CL'), startDate: '2026-10-14', startSession: 'FIRST', endDate: '2026-10-14', endSession: 'SECOND',
+    });
+    expect(await day()).toMatchObject({ status: 'ABSENT', lop: 100 });
+
+    await leave.decide(approver(), request.id, { decision: 'APPROVE' });
+    expect(await day()).toMatchObject({ status: 'ON_LEAVE', payable: 100, lop: 0 });
+  });
+
+  it('keeps today open: no punch at ten is not absent, and a late arrival says so on the card at once', async () => {
+    const ravi = await hire(acme);
+    try {
+      now = ist('2026-10-15 10:00');
+      expect((await punches.status(as(ravi))).today).toMatchObject({ date: '2026-10-15', status: 'OPEN', payable: 0, lop: 0 });
+
+      now = ist('2026-10-15 10:05');
+      const card = await punches.punch(as(ravi), { direction: 'IN' });
+      expect(card.today).toMatchObject({ status: 'OPEN', lateMinutes: 35, firstIn: ist('2026-10-15 10:05').toISOString() });
+      expect(card.today.punches).toHaveLength(1);
+    } finally {
+      now = null;
+    }
+    // Once the day can take no more punches (02:00 the next morning), one punch is a missed punch.
+    expect((await readDays(ravi, '2026-10-15', '2026-10-15', '2026-10-16 01:59')).get('2026-10-15')!.status).toBe('OPEN');
+    expect((await readDays(ravi, '2026-10-15', '2026-10-15', '2026-10-16 02:00')).get('2026-10-15')!.status).toBe('MISSED_PUNCH');
+  });
+
+  it('judges nobody before they joined', async () => {
+    const late = await hire(acme, { joinDate: '2026-10-07' });
+    const days = await readDays(late, '2026-10-05', '2026-10-07');
+    expect([...days.values()].reverse().map((d) => d.status)).toEqual(['NOT_EMPLOYED', 'NOT_EMPLOYED', 'ABSENT']);
+  });
+
+  it('measures each day against its own shift\'s thresholds', async () => {
+    const code = `T${randomUUID().slice(0, 4).toUpperCase()}`;
+    const short = await shifts.create(hr(), {
+      code, name: 'Short', startTime: '09:00', endTime: '15:00', graceMinutes: 0, fullDayMinutes: 300, halfDayMinutes: 150,
+    });
+    const ravi = await hire(acme);
+    await rosters.assign(hr(), { employeeId: ravi.id, shiftId: short.id, effectiveFrom: '2026-10-01', weeklyOffDays: [0] });
+
+    await punchAt(ravi, '2026-10-19 09:00', 'IN');  // five hours: a full day on a six-hour shift
+    await punchAt(ravi, '2026-10-19 14:00', 'OUT');
+    expect((await readDays(ravi, '2026-10-19', '2026-10-19', '2026-10-21 12:00')).get('2026-10-19'))
+      .toMatchObject({ status: 'PRESENT', earlyMinutes: 60 });
+
+    // HR raises the bar; the same punches now make half a day. The day is read, not stored.
+    await shifts.update(hr(), short.id, { fullDayMinutes: 330 });
+    expect((await readDays(ravi, '2026-10-19', '2026-10-19', '2026-10-21 12:00')).get('2026-10-19'))
+      .toMatchObject({ status: 'HALF_DAY', payable: 50 });
+  });
+});
+
+describeIfDb('full- and half-day thresholds', () => {
+  it('default from the shift\'s length: nine hours make eight and four', async () => {
+    expect((await shifts.list(hr())).find((s) => s.id === generalShift))
+      .toMatchObject({ fullDayMinutes: 480, halfDayMinutes: 240 });
+    expect((await shifts.list(hr())).find((s) => s.id === nightShift))
+      .toMatchObject({ fullDayMinutes: 420, halfDayMinutes: 210 });
+  });
+
+  it('refuse a half day longer than the full day it is paired with, and hours that leave a full day out of reach', async () => {
+    expect(await refusal(shifts.create(hr(), {
+      code: `H${randomUUID().slice(0, 4).toUpperCase()}`, name: 'Half', startTime: '09:30', endTime: '18:30', graceMinutes: 15,
+      halfDayMinutes: 500,
+    }))).toMatchObject({ status: 400, fields: ['halfDayMinutes'] });
+
+    const spare = await shifts.create(hr(), {
+      code: `P${randomUUID().slice(0, 4).toUpperCase()}`, name: 'Spare', startTime: '09:30', endTime: '18:30', graceMinutes: 15,
+    });
+    // Seven hours of shift cannot hold an eight-hour full day.
+    expect(await refusal(shifts.update(hr(), spare.id, { endTime: '16:30' })))
+      .toMatchObject({ status: 400, fields: ['fullDayMinutes'] });
+    await expect(shifts.update(hr(), spare.id, { endTime: '16:30', fullDayMinutes: 360, halfDayMinutes: 180 }))
+      .resolves.toMatchObject({ endTime: '16:30', fullDayMinutes: 360 });
   });
 });
 
@@ -442,7 +604,8 @@ describeIfDb('signup', () => {
 
     try {
       const seeded = await withTenant(db, tenantId, (tx) => tx.select().from(shift));
-      expect(seeded.map((s) => [s.code, s.startMinute, s.endMinute, s.isDefault])).toEqual([['GEN', 570, 1110, true]]);
+      expect(seeded.map((s) => [s.code, s.startMinute, s.endMinute, s.fullDayMinutes, s.halfDayMinutes, s.isDefault]))
+        .toEqual([['GEN', 570, 1110, 480, 240, true]]);
     } finally {
       await withPurgeMode(db, tenantId, 'attendance signup test teardown', (tx) =>
         tx.delete(tenant).where(eq(tenant.id, tenantId)));
