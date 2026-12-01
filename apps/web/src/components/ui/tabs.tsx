@@ -11,7 +11,12 @@ export const TabsList = forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.List
     ref={ref}
-    className={cn('flex items-center gap-1 overflow-x-auto border-b', className)}
+    // The baseline is an inset shadow, not a border: triggers draw their underline
+    // over it without overflowing, which a scrolling list would show as a scrollbar.
+    className={cn(
+      'flex items-center gap-1 overflow-x-auto shadow-[inset_0_-1px_0_0_hsl(var(--border))] [scrollbar-width:none]',
+      className,
+    )}
     {...props}
   />
 ));
@@ -24,7 +29,7 @@ export const TabsTrigger = forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      '-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 pb-2.5 pt-1 text-sm font-medium text-muted-foreground transition-colors',
+      'inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 pb-2.5 pt-1 text-sm font-medium text-muted-foreground transition-colors',
       'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
       'data-[state=active]:border-primary data-[state=active]:text-foreground [&_svg]:h-4 [&_svg]:w-4',
       className,

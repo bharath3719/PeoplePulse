@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { UpdateEmployeeBankInput } from '@peoplepulse/core';
 import { api, ApiError } from '@/lib/api';
 
@@ -42,6 +42,30 @@ export interface Employee {
   pfJoiningWageRupees?: number | null;
 }
 
+/** Where someone sits, by name. Only the single profile carries it; the list has ids. */
+export interface Placement {
+  department: string | null;
+  designation: string | null;
+  location: string | null;
+  grade: string | null;
+  manager: { id: string; name: string } | null;
+}
+
+export interface EmployeeProfile extends Employee {
+  placement: Placement;
+}
+
+/** One line of a profile's timeline: an audit entry about them or their leave. */
+export interface ActivityEntry {
+  id: string;
+  at: string;
+  entity: string;
+  action: string;
+  actorEmail: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
 /** `enabled: false` for someone without `employee.view`, whom the API would refuse. */
 export function useEmployees(search?: string, enabled = true) {
   return useQuery({
@@ -61,7 +85,7 @@ export function useEmployees(search?: string, enabled = true) {
 export function useEmployee(id: string, enabled = true) {
   return useQuery({
     queryKey: ['employee', id],
-    queryFn: () => api.get<Employee>(`/employees/${id}`),
+    queryFn: () => api.get<EmployeeProfile>(`/employees/${id}`),
     enabled,
     retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 3,
   });
@@ -80,13 +104,16 @@ export function useCreateEmployee() {
  *
  * The response is the server's view of the corrected record — including a PF
  * status it may have re-derived — so it replaces the cached profile outright.
+ * Its placement is refetched: a new department or manager is a new name, which
+ * only GET /employees/:id gives.
  */
 export function useUpdateEmployee(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: Record<string, unknown>) => api.patch<Employee>(`/employees/${id}`, patch),
     onSuccess: (employee) => {
-      qc.setQueryData(['employee', id], employee);
+      keepPlacement(qc, id, employee);
+      refreshProfile(qc, id);
       void qc.invalidateQueries({ queryKey: ['employees'] });
     },
   });
@@ -101,7 +128,8 @@ export function useUpdateEmployeeBank(id: string) {
   return useMutation({
     mutationFn: (input: UpdateEmployeeBankInput) => api.patch<Employee>(`/employees/${id}/bank`, input),
     onSuccess: (employee) => {
-      qc.setQueryData(['employee', id], employee);
+      keepPlacement(qc, id, employee);
+      void qc.invalidateQueries({ queryKey: ['employee', id, 'activity'] });
       void qc.invalidateQueries({ queryKey: ['employees'] });
     },
   });
@@ -121,6 +149,31 @@ export function useDeleteEmployee(id: string) {
       qc.removeQueries({ queryKey: ['employee', id] });
       void qc.invalidateQueries({ queryKey: ['employees'] });
     },
+  });
+}
+
+/** A write returns the record without its placement; keep the cached one so the header does not blink. */
+function keepPlacement(qc: QueryClient, id: string, employee: Employee) {
+  qc.setQueryData<EmployeeProfile>(['employee', id], (old) =>
+    old ? { ...employee, placement: old.placement } : undefined);
+}
+
+/**
+ * The profile and its timeline, by exact key. Never the whole ['employee', id]
+ * prefix: that would refetch revealed identifiers, and each fetch of those is
+ * an audited decryption (TR-52) nobody asked for.
+ */
+function refreshProfile(qc: QueryClient, id: string) {
+  void qc.invalidateQueries({ queryKey: ['employee', id], exact: true });
+  void qc.invalidateQueries({ queryKey: ['employee', id, 'activity'] });
+}
+
+/** The profile's timeline (`audit.view`), newest first. */
+export function useEmployeeActivity(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['employee', id, 'activity'],
+    queryFn: () => api.get<ActivityEntry[]>(`/employees/${id}/activity`),
+    enabled,
   });
 }
 

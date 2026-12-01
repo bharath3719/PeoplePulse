@@ -14,8 +14,8 @@ import { useAssignRoster, useRemoveRosterEntry, useRoster, useShifts, type Roste
 import { describeShift, describeWeeklyOffs } from './format';
 
 /**
- * An employee's attendance, on their profile: the roster they work to (ATT-04)
- * and their last week of punches. Changing the roster is offered only where the
+ * An employee's attendance, on their profile's Attendance tab: the roster they
+ * work to (ATT-04) and their month of punches. Changing the roster is offered only where the
  * server says it may be — never on your own profile, which the API refuses too.
  */
 export function EmployeeAttendance({ employeeId }: { employeeId: string }) {

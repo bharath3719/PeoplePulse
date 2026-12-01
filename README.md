@@ -230,12 +230,12 @@ Leave types, holidays, weekly offs, accruals, and apply → approve/reject → c
 -05, -08), behind the `leave.*` permissions that were already in the registry. Leave came first of the
 two Phase 1 modules because Attendance's day derivation reads approved leave, not the other way round
 ([ADR-007](docs/decisions/ADR-007-leave-is-a-ledger.md)). Web: **Leave** (your balances, apply, your
-requests), **Approvals**, **Leave policy**, and a leave card on each employee's profile.
+requests), **Approvals**, **Leave policy**, and a Leave tab on each employee's profile.
 
 **A balance is never stored.** It is the sum of `leave_txn` — opening balances, grants, monthly
 accruals, adjustments, leave taken, leave given back — for one person, type and *calendar* year (D-17).
 The ledger is append-only like `employee_event`: no grant, and a trigger. "Why do I have 4.5 days?" is
-the History button on the profile, line by line, each manual line with its reason.
+the History button on the profile's Leave tab, line by line, each manual line with its reason.
 
 **Leave is integer hundredths of a day**, for the reason money is integer paise: balances are sums, and
 leave becomes money twice (LOP, encashment). Monthly accruals round *cumulatively*, so a 10-day policy
@@ -305,8 +305,8 @@ optional holidays (D-22); a holiday added after a request does not re-price it (
 ## Slice 3 — Attendance — in progress
 
 Built so far: shifts, rosters, and punching in and out from the browser (ATT-02, ATT-04, TR-10;
-[ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md)). Web: **Attendance** (punch card and your last
-seven days), **Shifts**, and an attendance card on each employee's profile with their roster.
+[ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md)). Web: **Attendance** (punch card and your month
+as a calendar), **Shifts**, and an Attendance tab on each employee's profile with their roster and month.
 
 **A shift is two numbers,** start and end in minutes past IST midnight. One that ends at or before it starts runs
 overnight, and there is no separate night flag to disagree with the times. Each company has one default shift for

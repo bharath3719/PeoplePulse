@@ -55,11 +55,26 @@ export function PfStatusBadge({ status }: { status: string }) {
   );
 }
 
+/** What the badge's tooltip says, as a sentence for where there is room to say it. */
+export function pfStatusMeaning(status: string): string {
+  return (STATUS[status as PfStatus] ?? STATUS.NOT_APPLICABLE).title;
+}
+
 const ESI_LABEL: Record<string, string> = {
   COVERED: 'ESI covered',
   NOT_COVERED: 'Above ESI limit',
   NOT_APPLICABLE: 'No ESI scheme',
 };
+
+const ESI_MEANING: Record<string, string> = {
+  COVERED: 'Gross pay was within the ESI wage limit at the start of the contribution period, so ESI is deducted.',
+  NOT_COVERED: 'Gross pay was above the ESI wage limit at the start of the contribution period, so no ESI is deducted.',
+  NOT_APPLICABLE: 'This company is not registered for ESI, so no employee has it.',
+};
+
+export function esiStatusMeaning(status: string): string {
+  return ESI_MEANING[status] ?? '';
+}
 
 export function EsiStatusBadge({ status }: { status: string }) {
   return (
