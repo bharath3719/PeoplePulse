@@ -82,11 +82,13 @@ export class EmployeeController {
     return { data: rows.map((row) => toEmployeeView(actor, row)) };
   }
 
+  /** One profile, with where they sit by name: the list has ids only, which is all a table needs. */
   @Get(':id')
   @RequirePermission('employee.view')
   async findOne(@Req() req: AuthedRequest, @Param('id') id: string) {
     const actor = actorOrThrow(req);
-    return toEmployeeView(actor, await this.employees.findOne(actor, id));
+    const row = await this.employees.findOne(actor, id);
+    return { ...toEmployeeView(actor, row), placement: await this.employees.placement(actor, row) };
   }
 
   @Post()

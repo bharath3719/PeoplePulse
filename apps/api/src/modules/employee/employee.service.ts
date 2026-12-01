@@ -3,10 +3,20 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { eq, and, isNull, ilike, or, desc, sql, type SQL } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import {
-  employee, employeeEvent, tenant, location, department, designation, grade, userTenant, auditLog, leaveRequest,
+  employee, employeeEvent, tenant, location, department, designation, grade, user, userTenant, auditLog, leaveRequest,
   withTenant, type Database, type TenantDatabase, type Employee, type NewEmployee,
 } from '@peoplepulse/db';
+
+/** Where someone sits in the company, by name. See `EmployeeService.placement`. */
+export interface EmployeePlacement {
+  department: string | null;
+  designation: string | null;
+  location: string | null;
+  grade: string | null;
+  manager: { id: string; name: string } | null;
+}
 
 /** One line of a person's activity timeline. */
 export interface EmployeeActivity {
@@ -127,6 +137,47 @@ export class EmployeeService {
   }
 
   /**
+   * Where someone sits, by name: the profile's header and Job tab. The record
+   * holds only ids, and turning those into names otherwise needs `org.view`
+   * and the right to open the manager's own profile — which an employee
+   * reading their own record has neither of.
+   *
+   * The manager's NAME is the one thing read here past the reader's scope. It
+   * is what every employee knows anyway; nothing else of the manager's record
+   * comes with it. Someone deleted is nobody's manager.
+   */
+  async placement(actor: Actor, row: Employee): Promise<EmployeePlacement> {
+    const manager = alias(employee, 'manager');
+    const [found] = await withTenant(this.db, actor.tenantId, (tx) => tx
+      .select({
+        department: department.name,
+        designation: designation.name,
+        location: location.name,
+        grade: grade.name,
+        managerId: manager.id,
+        managerFirst: manager.firstName,
+        managerLast: manager.lastName,
+      })
+      .from(employee)
+      .leftJoin(department, eq(department.id, employee.departmentId))
+      .leftJoin(designation, eq(designation.id, employee.designationId))
+      .leftJoin(location, eq(location.id, employee.locationId))
+      .leftJoin(grade, eq(grade.id, employee.gradeId))
+      .leftJoin(manager, and(eq(manager.id, employee.managerId), isNull(manager.deletedAt)))
+      .where(eq(employee.id, row.id)));
+
+    return {
+      department: found?.department ?? null,
+      designation: found?.designation ?? null,
+      location: found?.location ?? null,
+      grade: found?.grade ?? null,
+      manager: found?.managerId
+        ? { id: found.managerId, name: [found.managerFirst, found.managerLast].filter(Boolean).join(' ') }
+        : null,
+    };
+  }
+
+  /**
    * What happened to one person's record, newest first: the audit entries about
    * the employee, and about their leave requests. Readable only by someone who
    * can see the person at all (findOne's 404 comes first). Entries are already
@@ -137,9 +188,13 @@ export class EmployeeService {
     return withTenant(this.db, actor.tenantId, async (tx) => {
       const rows = await tx.select({
         id: auditLog.id, at: auditLog.at, entity: auditLog.entity, action: auditLog.action,
-        actorEmail: auditLog.actorEmail, before: auditLog.before, after: auditLog.after,
+        // The audit row keeps who by user id; `actor_email` is never filled in.
+        // The login's email names them, as it does everywhere else in the app.
+        actorEmail: sql<string | null>`coalesce(${auditLog.actorEmail}, ${user.email})`,
+        before: auditLog.before, after: auditLog.after,
       })
         .from(auditLog)
+        .leftJoin(user, eq(user.id, auditLog.actorUserId))
         .where(or(
           and(eq(auditLog.entity, 'employee'), eq(auditLog.entityId, id)),
           and(

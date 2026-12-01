@@ -247,6 +247,35 @@ describeIfDb('who may open whose profile', () => {
   });
 });
 
+describeIfDb('where someone sits', () => {
+  it('names their department and manager, even to a reader who may not open the manager\'s profile', async () => {
+    const [weaving] = await withTenant(db, acme, (tx) => tx.insert(department)
+      .values({ tenantId: acme, name: `Weaving ${randomUUID().slice(0, 8)}` })
+      .returning());
+    const meera = await hire(acme, { firstName: 'Meera', lastName: 'Iyer' });
+    const ravi = await hire(acme, { firstName: 'Ravi', managerId: meera.id, departmentId: weaving!.id });
+    const asRavi = actorIn(acme, ['employee.view'], ravi.id);
+
+    await expect(service.findOne(asRavi, meera.id)).rejects.toThrow(NotFoundException);
+    expect(await service.placement(asRavi, await service.findOne(asRavi, ravi.id))).toEqual({
+      department: weaving!.name,
+      designation: null,
+      location: null,
+      grade: null,
+      manager: { id: meera.id, name: 'Meera Iyer' },
+    });
+  });
+
+  it('names no manager once the manager is deleted', async () => {
+    const lead = await hire(acme, { firstName: 'Suresh' });
+    const report = await hire(acme, { firstName: 'Lata', managerId: lead.id });
+    const hr = actorIn(acme, [...HR, 'employee.delete']);
+    await service.remove(hr, lead.id);
+
+    expect((await service.placement(hr, await reload(report))).manager).toBeNull();
+  });
+});
+
 describeIfDb('a profile\'s activity', () => {
   it('lists what happened to the record, newest first, with nothing redacted leaking', async () => {
     const someone = await hire(acme, { firstName: 'Kavya' });
@@ -258,6 +287,17 @@ describeIfDb('a profile\'s activity', () => {
     expect(lines.map((l) => l.action)).toEqual(['UPDATE', 'UPDATE', 'CREATE']);
     expect(lines[1]!.after).toMatchObject({ phone: '+91 90000 00003' });
     expect(JSON.stringify(lines)).not.toContain('ABCPK1234Z');
+  });
+
+  it('names who did it by their login\'s email', async () => {
+    const someone = await hire(acme);
+    const email = `hr-${randomUUID().slice(0, 8)}@example.test`;
+    const [login] = await db.insert(user).values({ email, passwordHash: 'never-used' }).returning({ id: user.id });
+    const hr = { ...actorIn(acme, HR), userId: login!.id };
+    await service.update(hr, someone.id, { phone: '+91 90000 00004' });
+
+    const [latest] = await service.activity(hr, someone.id);
+    expect(latest).toMatchObject({ action: 'UPDATE', actorEmail: email });
   });
 
   it('is a 404 for someone outside the reader\'s scope, as the profile is', async () => {
