@@ -11,7 +11,7 @@ import { useTheme } from '@/lib/theme';
 import { signOut } from '@/features/auth/api/auth';
 import { usePermissions } from '@/features/auth/permissions';
 import { useEmployees } from '@/features/employee/api/employees';
-import { NAV, SECURITY } from './nav';
+import { NAV, SECURITY, mayVisit } from './nav';
 
 /**
  * Ctrl K: jump to a person, a page, or an action without reaching for the
@@ -20,7 +20,7 @@ import { NAV, SECURITY } from './nav';
  */
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
-  const { can, session } = usePermissions();
+  const { can, canAny, session } = usePermissions();
   const { resolved, setPreference } = useTheme();
   const [query, setQuery] = useState('');
 
@@ -33,7 +33,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     navigate(to);
   }
 
-  const pages = [...NAV.flatMap((g) => g.items), SECURITY].filter((i) => !i.permission || can(i.permission));
+  const pages = [...NAV.flatMap((g) => g.items), SECURITY].filter((i) => mayVisit(i, canAny));
   const searching = query.trim().length > 0;
 
   return (

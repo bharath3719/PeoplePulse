@@ -1,5 +1,5 @@
 import {
-  Building2, CalendarCheck, CalendarDays, CalendarRange, Clock, Home, KeyRound, Timer, Upload, UserCog, Users,
+  Building2, CalendarCheck, CalendarDays, CalendarRange, ClipboardList, Clock, Home, KeyRound, Timer, Upload, UserCog, Users,
   type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '@peoplepulse/core';
@@ -15,8 +15,8 @@ export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** Shown only to someone holding it. Absent: everyone signed in. */
-  permission?: Permission;
+  /** Shown only to someone holding it, or any one of a list. Absent: everyone signed in. */
+  permission?: Permission | readonly Permission[];
   /** Lit only on this exact path, so Leave is not lit while you are on Approvals. */
   end?: boolean;
   /** Extra words the command menu matches on. */
@@ -47,6 +47,7 @@ export const NAV: NavGroup[] = [
     label: 'Time',
     items: [
       { to: '/attendance', label: 'Attendance', icon: Clock, permission: 'attendance.punch', end: true, keywords: ['punch', 'clock in', 'clock out'] },
+      { to: '/attendance/daily', label: 'Daily attendance', icon: ClipboardList, permission: ['attendance.view.team', 'attendance.view.all'], keywords: ['who is in', 'late', 'absent', 'today', 'muster'] },
       { to: '/leave', label: 'Leave', icon: CalendarDays, permission: 'leave.apply', end: true, keywords: ['time off', 'holiday', 'balance'] },
       { to: '/attendance/shifts', label: 'Shifts and rosters', icon: Timer, permission: 'attendance.manage', keywords: ['roster', 'schedule'] },
       { to: '/leave/settings', label: 'Leave policy', icon: CalendarRange, permission: 'leave.manage', keywords: ['leave types', 'holidays', 'year end', 'accrual'] },
@@ -63,6 +64,12 @@ export const NAV: NavGroup[] = [
 
 /** Not in the sidebar (it lives in the user menu), but a place the command menu and breadcrumb know. */
 export const SECURITY: NavItem = { to: '/security', label: 'Security', icon: KeyRound, keywords: ['two-factor', '2fa', 'mfa', 'recovery'] };
+
+/** Whether a nav item is for this user: no permission named, or any of the ones it names. */
+export function mayVisit(item: NavItem, canAny: (permissions: Permission[]) => boolean): boolean {
+  if (!item.permission) return true;
+  return canAny(typeof item.permission === 'string' ? [item.permission] : [...item.permission]);
+}
 
 /** The nav item a path belongs to: the longest `to` that prefixes it. */
 export function matchNav(pathname: string): { group: NavGroup | null; item: NavItem } | null {

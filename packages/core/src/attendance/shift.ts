@@ -162,6 +162,11 @@ export function istMidnight(date: IstDate): Date {
   return new Date(`${date}T00:00:00+05:30`);
 }
 
+/** The instant a shift starts on an attendance date. A shift never starts before its own date's midnight. */
+export function shiftStartsAt(date: IstDate, shift: ShiftTimes): Date {
+  return new Date(istMidnight(date).getTime() + shift.startMinute * 60_000);
+}
+
 /**
  * Minutes after a date's IST midnight before which a punch is the tail of the
  * previous day's shift: the midpoint of the gap between `previous` ending and

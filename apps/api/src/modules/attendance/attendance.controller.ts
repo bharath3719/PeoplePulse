@@ -4,9 +4,10 @@ import { actorOrThrow } from '../../platform/rbac/permission.guard';
 import { ZodBody, ZodValidationPipe } from '../../platform/validation/zod.pipe';
 import { PunchService } from './punch.service';
 import { RosterService } from './roster.service';
+import { DailyService } from './daily.service';
 import {
-  assignRosterSchema, punchRangeSchema, punchSchema,
-  type AssignRosterInput, type PunchInput, type PunchRangeInput,
+  assignRosterSchema, dailyAttendanceSchema, punchRangeSchema, punchSchema,
+  type AssignRosterInput, type DailyAttendanceInput, type PunchInput, type PunchRangeInput,
 } from './attendance.dto';
 import type { AuthedRequest } from '../../platform/auth/authed-request';
 
@@ -23,6 +24,7 @@ export class AttendanceController {
   constructor(
     private readonly punches: PunchService,
     private readonly rosters: RosterService,
+    private readonly dailyBoard: DailyService,
   ) {}
 
   /** Your punch card: today's attendance day, and whether the next punch is in or out. */
@@ -37,6 +39,15 @@ export class AttendanceController {
   @RequirePermission('attendance.punch')
   punch(@Req() req: AuthedRequest, @ZodBody(punchSchema) input: PunchInput) {
     return this.punches.punch(actorOrThrow(req), input);
+  }
+
+  /**
+   * One date across everyone the caller can see (ATT-08): today unless a date
+   * is given. Scoped like every read here, so an employee sees only themselves.
+   */
+  @Get('daily')
+  daily(@Req() req: AuthedRequest, @Query(new ZodValidationPipe(dailyAttendanceSchema)) input: DailyAttendanceInput) {
+    return this.dailyBoard.board(actorOrThrow(req), input);
   }
 
   @Get('employees/:employeeId/days')

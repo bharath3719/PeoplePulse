@@ -22,6 +22,7 @@ import { LeaveApprovals } from '@/features/leave/LeaveApprovals';
 import { LeaveSettings } from '@/features/leave/LeaveSettings';
 import { MyAttendance } from '@/features/attendance/MyAttendance';
 import { ShiftSettings } from '@/features/attendance/ShiftSettings';
+import { DailyAttendance } from '@/features/attendance/DailyAttendance';
 
 /**
  * The app shell and the routing table.
@@ -84,6 +85,7 @@ function Gate() {
           <Route path="/leave/settings" element={<LeaveSettings />} />
           <Route path="/attendance" element={<MyAttendance />} />
           <Route path="/attendance/shifts" element={<ShiftSettings />} />
+          <Route path="/attendance/daily" element={<DailyAttendance />} />
           <Route path="/security" element={<Security />} />
 
           {/* Already signed in — the login form has nothing to offer. */}

@@ -6,6 +6,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { usePermissions } from '@/features/auth/permissions';
 import { firstName } from '@/features/shell/identity';
 import { ApprovalsInbox } from './ApprovalsInbox';
+import { AttendanceToday } from './AttendanceToday';
 import { DepartmentMix } from './DepartmentMix';
 import { longToday, partOfDay } from './dates';
 import { MyDay } from './MyDay';
@@ -39,6 +40,7 @@ export function Home() {
   if (seesCompany && can('org.view')) main.push(<DepartmentMix key="mix" />);
 
   const side: ReactNode[] = [];
+  if (can('attendance.view.team') || can('attendance.view.all')) side.push(<AttendanceToday key="attendance" />);
   if (seesTeamLeave) side.push(<OutToday key="out" />);
   side.push(<UpcomingHolidays key="holidays" />);
   if (can('employee.view')) side.push(<PeopleMoments key="moments" />);

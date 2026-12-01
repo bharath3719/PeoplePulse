@@ -31,6 +31,7 @@ import { LeavePolicyController } from './modules/leave/leave-policy.controller';
 import { ShiftService } from './modules/attendance/shift.service';
 import { RosterService } from './modules/attendance/roster.service';
 import { PunchService } from './modules/attendance/punch.service';
+import { DailyService } from './modules/attendance/daily.service';
 import { ShiftController } from './modules/attendance/shift.controller';
 import { AttendanceController } from './modules/attendance/attendance.controller';
 
@@ -48,7 +49,7 @@ import { AttendanceController } from './modules/attendance/attendance.controller
     AuthService, AuditService, PiiService, MailService, RateLimitService,
     TenantService, EmployeeService, EmployeeImportService, OrgService, UserService,
     LeaveService, LeaveLedgerService, LeavePolicyService, LeaveYearEndService,
-    ShiftService, RosterService, PunchService,
+    ShiftService, RosterService, PunchService, DailyService,
 
     /**
      * Both guards are GLOBAL, and the order matters.

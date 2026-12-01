@@ -324,9 +324,10 @@ directions really are.
 
 **Built since:** day derivation (TR-11, [ADR-010](ADR-010-day-derivation.md), 2-Dec-2026). Each day is
 derived when it is read, never stored while its month is open, against per-shift full- and half-day thresholds.
+And the daily dashboard (ATT-08): one date across the people you can see, by the same derivation.
 
 **Also not in this part of Slice 3, and not decisions so much as work:** regularization
-requests (ATT-05); the daily dashboard (ATT-08); the month lock that payroll reads (ATT-09, TR-12); late/early
+requests (ATT-05); the month lock that payroll reads (ATT-09, TR-12); late/early
 rules and penalties (ATT-06); overtime (ATT-07); WFH / on-duty (ATT-10); the geo-fenced selfie punch (ATT-01,
 waiting on D-6, D-7 and D-13); biometric devices (ATT-03, Phase 2); and the worker running derivation nightly.
 

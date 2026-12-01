@@ -128,3 +128,9 @@ export const punchRangeSchema = z.object({
   if (spanDays > 62) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['to'], message: 'At most two months at a time' });
 });
 export type PunchRangeInput = z.infer<typeof punchRangeSchema>;
+
+/** One day's attendance across everyone the caller can see (ATT-08). Today, by the server's clock, when left out. */
+export const dailyAttendanceSchema = z.object({
+  date: z.string().date('A date, as YYYY-MM-DD').optional(),
+}).strict();
+export type DailyAttendanceInput = z.infer<typeof dailyAttendanceSchema>;

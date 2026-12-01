@@ -21,6 +21,7 @@ import { LeavePolicyService } from '../leave/leave-policy.service';
 import { ShiftService } from './shift.service';
 import { RosterService } from './roster.service';
 import { PunchService } from './punch.service';
+import { DailyService } from './daily.service';
 
 /**
  * Attendance — shifts, rosters, punches — against a real database.
@@ -61,6 +62,7 @@ let db: Database;
 let shifts: ShiftService;
 let rosters: RosterService;
 let punches: PunchService;
+let daily: DailyService;
 let employees: EmployeeService;
 let leave: LeaveService;
 let ledger: LeaveLedgerService;
@@ -132,6 +134,7 @@ beforeAll(async () => {
   shifts = new ShiftService(db, audit);
   rosters = new RosterService(db, audit);
   punches = new PunchService(db, () => now ?? new Date());
+  daily = new DailyService(db, () => now ?? new Date());
   employees = new EmployeeService(db, audit, pii);
   leave = new LeaveService(db, audit);
   ledger = new LeaveLedgerService(db, audit);
@@ -510,6 +513,92 @@ describeIfDb('what each day comes to (TR-11)', () => {
     await shifts.update(hr(), short.id, { fullDayMinutes: 330 });
     expect((await readDays(ravi, '2026-10-19', '2026-10-19', '2026-10-21 12:00')).get('2026-10-19'))
       .toMatchObject({ status: 'HALF_DAY', payable: 50 });
+  });
+});
+
+describeIfDb('the daily dashboard (ATT-08)', () => {
+  async function punchAt(person: Employee, wallClock: string, direction: 'IN' | 'OUT') {
+    now = ist(wallClock);
+    try {
+      await punches.punch(as(person), { direction });
+    } finally {
+      now = null;
+    }
+  }
+
+  async function boardAt(actor: Actor, wallClock: string, date?: string) {
+    now = ist(wallClock);
+    try {
+      return await daily.board(actor, date ? { date } : {});
+    } finally {
+      now = null;
+    }
+  }
+
+  const rowOf = (board: Awaited<ReturnType<typeof boardAt>>, person: Employee) =>
+    board.people.find((r) => r.employee.id === person.id);
+
+  it('shows a past day for everyone, each with what their day came to, and nobody not yet employed', async () => {
+    const early = await hire(acme, { firstName: 'Early' });
+    const late = await hire(acme, { firstName: 'Late' });
+    const away = await hire(acme, { firstName: 'Away' });
+    const newcomer = await hire(acme, { firstName: 'New', joinDate: '2026-11-05' });
+    await punchAt(early, '2026-11-04 09:20', 'IN');
+    await punchAt(early, '2026-11-04 18:40', 'OUT');
+    await punchAt(late, '2026-11-04 10:00', 'IN');
+    await punchAt(late, '2026-11-04 18:30', 'OUT');
+
+    const board = await boardAt(hr(), '2026-11-10 12:00', '2026-11-04');
+    expect(board.date).toBe('2026-11-04');
+    expect(rowOf(board, early)).toMatchObject({ day: { status: 'PRESENT', lateMinutes: 0 }, notInYet: false });
+    expect(rowOf(board, late)).toMatchObject({ day: { status: 'PRESENT', lateMinutes: 30 } });
+    expect(rowOf(board, away)).toMatchObject({ day: { status: 'ABSENT', lop: 100 }, notInYet: false });
+    expect(rowOf(board, newcomer)).toBeUndefined();
+    expect(rowOf(board, early)!.employee).toMatchObject({ name: 'Early', empCode: early.empCode });
+  });
+
+  it('says who is not in yet today: due, past the start and the grace, and no punch', async () => {
+    const inEarly = await hire(acme, { firstName: 'In' });
+    const missing = await hire(acme, { firstName: 'Missing' });
+    const nights = await hire(acme, { firstName: 'Nights' });
+    await rosters.assign(hr(), { employeeId: nights.id, shiftId: nightShift, effectiveFrom: '2026-11-01', weeklyOffDays: [0] });
+    await punchAt(inEarly, '2026-11-11 09:20', 'IN');
+
+    // 09:40: inside General's 15 minutes of grace. Nobody is late yet.
+    const before = await boardAt(hr(), '2026-11-11 09:40');
+    expect(before.date).toBe('2026-11-11');
+    expect(rowOf(before, missing)).toMatchObject({ day: { status: 'OPEN' }, notInYet: false });
+
+    // 09:50: past it.
+    const after = await boardAt(hr(), '2026-11-11 09:50');
+    expect(rowOf(after, inEarly)).toMatchObject({ day: { status: 'OPEN', punches: [{ direction: 'IN' }] }, notInYet: false });
+    expect(rowOf(after, missing)).toMatchObject({ day: { status: 'OPEN', punches: [] }, notInYet: true });
+    expect(rowOf(after, nights)).toMatchObject({ day: { status: 'OPEN', shift: { code: 'NIGHT' } }, notInYet: false });
+  });
+
+  it('gives each person the holidays at their own location', async () => {
+    const local = await hire(acme, { firstName: 'Local' });
+    const remote = await hire(acme, { firstName: 'Remote', locationId: undefined });
+    await policy.createHoliday(hr(), { date: '2026-11-06', name: 'Bengaluru only', locationId: bengaluru });
+
+    const board = await boardAt(hr(), '2026-11-10 12:00', '2026-11-06');
+    expect(rowOf(board, local)).toMatchObject({ day: { status: 'HOLIDAY', holiday: 'Bengaluru only' } });
+    expect(rowOf(board, remote)).toMatchObject({ day: { status: 'ABSENT', holiday: null } });
+  });
+
+  it('shows a manager their team, an employee themselves, and another company nobody', async () => {
+    const lead = await hire(acme, { firstName: 'Lead' });
+    const report = await hire(acme, { firstName: 'Report', managerId: lead.id });
+    const stranger = await hire(acme, { firstName: 'Stranger' });
+
+    const managers = await boardAt(as(lead, MANAGER), '2026-11-10 12:00', '2026-11-09');
+    expect(managers.people.map((r) => r.employee.id).sort()).toEqual([lead.id, report.id].sort());
+
+    const own = await boardAt(as(stranger), '2026-11-10 12:00', '2026-11-09');
+    expect(own.people.map((r) => r.employee.id)).toEqual([stranger.id]);
+
+    const globexBoard = await boardAt(actorIn(globex, HR, null), '2026-11-10 12:00', '2026-11-09');
+    expect(globexBoard.people.some((r) => r.employee.id === report.id)).toBe(false);
   });
 });
 

@@ -157,6 +157,33 @@ export function usePunch() {
   });
 }
 
+// --- The daily dashboard (ATT-08) --------------------------------------------
+
+export interface DailyRow {
+  employee: { id: string; empCode: string; name: string; department: string | null; designation: string | null };
+  day: AttendanceDay;
+  /** Due, past the shift's start and grace, no punch yet. Only ever true on an open day. */
+  notInYet: boolean;
+}
+
+export interface DailyAttendance {
+  date: string;
+  asOf: string;
+  people: DailyRow[];
+}
+
+/** One date across everyone this user may see. Today, by the server's clock, without a date. */
+export function useDailyAttendance(date: string | null, enabled = true) {
+  return useQuery({
+    queryKey: ['attendance', 'daily', date ?? 'today'],
+    queryFn: () => api.get<DailyAttendance>(`/attendance/daily${date ? `?date=${date}` : ''}`),
+    enabled,
+    // Today changes as people arrive.
+    refetchOnWindowFocus: true,
+    refetchInterval: date ? false : 5 * 60_000,
+  });
+}
+
 export function useAttendanceDays(employeeId: string, from: string, to: string) {
   return useQuery({
     queryKey: ['attendance', 'days', employeeId, from, to],

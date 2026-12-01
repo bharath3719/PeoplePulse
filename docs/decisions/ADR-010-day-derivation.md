@@ -24,8 +24,9 @@ invalidation that got missed would be a wrong loss-of-pay figure that nobody see
 So nothing is stored. `deriveDay` in `packages/core/src/attendance/day.ts` is a pure function of one day's facts,
 and the API calls it every time a day is read (`apps/api/.../attendance-days.ts`). This is how punches already get
 their dates (ADR-009 Decision 3), and how a leave balance is the sum of its ledger instead of a stored number
-(ADR-007). The punch card and a person's month read days through the same loader, and the daily dashboard
-(ATT-08) will too, so they cannot disagree.
+(ADR-007). The punch card, a person's month and the daily dashboard (ATT-08) all read days through the same
+derivation, so they cannot disagree. The dashboard loads a whole company's facts in a fixed handful of queries
+(`schedulesFor`, one each for holidays, leave and punches) rather than a handful per person.
 
 TR-11's requirements still hold, and are easier to meet. Derivation is deterministic because it is a pure function.
 It is re-runnable because it runs on every read. The nightly job becomes unnecessary for correctness. **The month
@@ -105,6 +106,8 @@ At 19:00 someone who left at 18:35 is still OPEN, because a punch at 23:00 would
 
 An open day still says what is already known. An arrival is late the moment it happens, so the punch card says so
 at once. A departure is not called early until the day is over, because the last punch so far may be a lunch break.
+On the daily dashboard, an open day with no punch is "not in yet" once the shift's start and grace have passed, and
+"not due yet" before that. Nobody is "absent" until the day is over.
 
 ## Consequences
 

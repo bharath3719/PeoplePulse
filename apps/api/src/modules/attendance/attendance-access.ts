@@ -1,5 +1,5 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { and, asc, eq, gte, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import {
   employee, holiday, rosterAssignment, shift, tenant,
   type Employee, type RosterAssignment, type Shift, type TenantDatabase,
@@ -93,13 +93,35 @@ export async function rosterRows(tx: TenantDatabase, employeeId: string, through
 export async function scheduleFor(
   tx: TenantDatabase, tenantId: string, employeeId: string, through: string,
 ): Promise<Schedule> {
+  return (await schedulesFor(tx, tenantId, [employeeId], through)).get(employeeId)!;
+}
+
+/**
+ * Many people's schedules in three queries, whatever the headcount: the
+ * company's defaults once, and every roster entry for all of them at once. The
+ * daily dashboard reads a whole company's day this way.
+ */
+export async function schedulesFor(
+  tx: TenantDatabase, tenantId: string, employeeIds: readonly string[], through: string,
+): Promise<Map<string, Schedule>> {
   const [company] = await tx.select({ weeklyOffDays: tenant.weeklyOffDays }).from(tenant).where(eq(tenant.id, tenantId));
   const [defaultShift] = await tx.select().from(shift).where(eq(shift.isDefault, true));
-  return {
-    roster: await rosterRows(tx, employeeId, through),
+
+  const roster = new Map<string, RosterRow[]>(employeeIds.map((id) => [id, []]));
+  if (employeeIds.length > 0) {
+    const rows = await tx.select({ entry: rosterAssignment, shift })
+      .from(rosterAssignment)
+      .innerJoin(shift, eq(shift.id, rosterAssignment.shiftId))
+      .where(and(inArray(rosterAssignment.employeeId, [...employeeIds]), lte(rosterAssignment.effectiveFrom, through)))
+      .orderBy(asc(rosterAssignment.effectiveFrom));
+    for (const r of rows) roster.get(r.entry.employeeId)?.push({ ...r.entry, shift: r.shift });
+  }
+
+  return new Map(employeeIds.map((id) => [id, {
+    roster: roster.get(id) ?? [],
     defaultShift: defaultShift ?? null,
     companyWeeklyOffDays: company?.weeklyOffDays ?? [0],
-  };
+  }]));
 }
 
 /** The shift someone works on a date: their roster entry's, or the company default's. */
@@ -114,6 +136,11 @@ export function weeklyOffsOn(schedule: Schedule, date: IstDate | string): readon
 
 export function shiftResolver(schedule: Schedule): ShiftResolver {
   return (date) => shiftOn(schedule, date);
+}
+
+/** Every holiday on one date, at any location: the dashboard sorts them out per person. */
+export async function holidaysOn(tx: TenantDatabase, date: string): Promise<{ locationId: string | null; name: string }[]> {
+  return tx.select({ locationId: holiday.locationId, name: holiday.name }).from(holiday).where(eq(holiday.date, date));
 }
 
 /** Holidays at one location (and company-wide ones) between two dates, by date. */

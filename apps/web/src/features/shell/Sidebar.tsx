@@ -5,7 +5,7 @@ import { usePermissions } from '@/features/auth/permissions';
 import { usePendingDecisions } from '@/features/leave/api/leave';
 import { CompanyMenu } from './CompanyMenu';
 import { UserMenu } from './UserMenu';
-import { NAV, type NavItem } from './nav';
+import { NAV, mayVisit, type NavItem } from './nav';
 
 /**
  * The sidebar's contents — the same on a desktop rail and in the phone's sheet.
@@ -13,12 +13,12 @@ import { NAV, type NavItem } from './nav';
  * sees a short list rather than headings over nothing.
  */
 export function SidebarContent({ collapsed = false }: { collapsed?: boolean }) {
-  const { can } = usePermissions();
+  const { can, canAny } = usePermissions();
   const pending = usePendingDecisions(can('leave.approve'));
   const counts: Record<string, number | undefined> = { '/leave/approvals': pending.data?.length };
 
   const groups = NAV
-    .map((g) => ({ ...g, items: g.items.filter((i) => !i.permission || can(i.permission)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => mayVisit(i, canAny)) }))
     .filter((g) => g.items.length > 0);
 
   return (

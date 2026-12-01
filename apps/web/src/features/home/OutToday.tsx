@@ -7,8 +7,8 @@ import { RowsSkeleton, Widget } from './Widget';
 
 /**
  * Who is away today, from approved leave this user may see — their team, or
- * everyone for HR. Attendance's "who is in" waits on day derivation (Slice 3);
- * this is the half that can be answered now.
+ * everyone for HR — with how long they are away for. Who is in is
+ * AttendanceToday's, from the daily board.
  */
 export function OutToday() {
   const t = today();

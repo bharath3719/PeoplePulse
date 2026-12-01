@@ -2,7 +2,7 @@ import type { IstDate } from '../date/india';
 import { HALF_DAY, dayHundredths, type DayHundredths } from '../leave/units';
 import type { Session } from '../leave/span';
 import { DEFAULT_SHIFT } from './defaults';
-import { istMidnight, shiftLengthMinutes, type DayThresholds, type ShiftTimes } from './shift';
+import { shiftLengthMinutes, shiftStartsAt, type DayThresholds, type ShiftTimes } from './shift';
 
 /**
  * Day derivation (TR-11): what one attendance day comes to, from the facts
@@ -199,7 +199,7 @@ function pay(halves: Halves<HalfOutcome> | null): { payable: DayHundredths; lop:
 }
 
 function shiftStart(date: IstDate, shift: ShiftTimes): number {
-  return istMidnight(date).getTime() + shift.startMinute * MINUTE;
+  return shiftStartsAt(date, shift).getTime();
 }
 
 function shiftMiddle(date: IstDate, shift: ShiftTimes): number {

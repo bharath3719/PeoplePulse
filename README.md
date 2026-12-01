@@ -2,7 +2,7 @@
 
 Cloud HRMS for Indian SMBs (10–200 employees). Core HR, Attendance, Leave, India-statutory Payroll, ATS, Performance, and L&D in one multi-tenant platform.
 
-**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — is under way:** shifts, rosters, punching in and out from the browser, and each day derived to present, half, absent or leave. 390 tests green.
+**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — is under way:** shifts, rosters, punching in and out from the browser, each day derived to present, half, absent or leave, and a daily dashboard of who is in. 394 tests green.
 
 ---
 
@@ -58,7 +58,7 @@ Two rules that are not negotiable, because violating either is a compliance defe
 npm install
 cp .env.example .env          # fill in your Postgres password
 npm run db:migrate            # schema + RLS policies + the peoplepulse_app role
-npm test                      # 390 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 29 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
+npm test                      # 394 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 33 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
 
 npm run dev:api               # :3000/api/v1
 npm run dev:web               # :5173, proxies /api to the API
@@ -306,8 +306,10 @@ optional holidays (D-22); a holiday added after a request does not re-price it (
 ## Slice 3 — Attendance — in progress
 
 Built so far: shifts, rosters, and punching in and out from the browser (ATT-02, ATT-04, TR-10;
-[ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md)). Web: **Attendance** (punch card and your month
-as a calendar), **Shifts**, and an Attendance tab on each employee's profile with their roster and month.
+[ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md)); each day derived to present, half, absent or leave
+(TR-11, [ADR-010](docs/decisions/ADR-010-day-derivation.md)); and the daily dashboard (ATT-08). Web: **Attendance**
+(punch card and your month as a calendar), **Daily attendance**, **Shifts**, and an Attendance tab on each
+employee's profile with their roster and month.
 
 **A shift is two numbers,** start and end in minutes past IST midnight. One that ends at or before it starts runs
 overnight, and there is no separate night flag to disagree with the times. Each company has one default shift for
@@ -355,9 +357,16 @@ for payroll. Five rules:
 The calendar shows the server's verdict for each day, the month's payable and LOP days, and why any day came out as
 it did.
 
+**Daily attendance** (ATT-08) is one date across everyone you can see: your team with `attendance.view.team`, the
+company with `.all`. It shows who is in, late, not in yet, on leave, absent or off, each with their shift, first in,
+last out and hours. It is the same derivation each person's calendar uses, loaded for the whole company in a fixed
+handful of queries. While today is going, nobody is "absent": someone due in with no punch is "not in yet" once their
+shift's start and grace have passed, and "not due yet" before that. The date and filter live in the URL. Home gets
+the same four numbers, with the people not in yet named.
+
 ### Still to come in Slice 3
 
-Missed-punch requests (ATT-05), the daily dashboard (ATT-08), and the month lock payroll will read (ATT-09).
+Missed-punch requests (ATT-05) and the month lock payroll will read (ATT-09).
 Open questions are in [OPEN.md](docs/decisions/OPEN.md)
 §"Raised by Slice 3": alternate-Saturday offs (D-27), managers rostering their teams (D-28), and whether the
 midpoint rule is enough (D-29). The geo-fenced selfie punch waits on hosting, storage and the mobile app.

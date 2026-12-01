@@ -14,8 +14,9 @@ import type { RosterRow } from './attendance-access';
  * nowhere before it. Punches leave as ISO instants; the browser shows them in IST.
  */
 export {
-  createShiftSchema, updateShiftSchema, assignRosterSchema, punchSchema, punchRangeSchema,
+  createShiftSchema, updateShiftSchema, assignRosterSchema, punchSchema, punchRangeSchema, dailyAttendanceSchema,
   type CreateShiftInput, type UpdateShiftInput, type AssignRosterInput, type PunchInput, type PunchRangeInput,
+  type DailyAttendanceInput,
 } from '@peoplepulse/core';
 
 /** A shift's hours and the rules a day on it is judged by, so a day can say why it came out as it did. */
@@ -155,6 +156,24 @@ export function toDayView(day: {
     payable: derived.payable,
     lop: derived.lop,
   };
+}
+
+/** One person's row on the daily dashboard (ATT-08). */
+export interface DailyRowView {
+  employee: { id: string; empCode: string; name: string; department: string | null; designation: string | null };
+  day: AttendanceDayView;
+  /**
+   * Due at work, past the shift's start and its grace, with no punch yet. Only
+   * an OPEN day can be this: once the day is over, it is ABSENT instead.
+   */
+  notInYet: boolean;
+}
+
+export interface DailyAttendanceView {
+  date: string;
+  /** The server's clock when this was read, so the page can say "as of 10:05". */
+  asOf: string;
+  people: DailyRowView[];
 }
 
 /** The punch card: today's attendance day, and which button comes next. */
