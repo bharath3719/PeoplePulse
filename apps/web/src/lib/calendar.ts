@@ -45,3 +45,6 @@ export const WEEK_MONDAY_FIRST = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun
 
 /** Blank cells before the 1st in a Monday-first grid. */
 export const leadingBlanks = (month: Month) => (weekdayOf(`${month}-01`) + 6) % 7;
+
+/** Blank cells after the last day, so the grid's final week is a full row. */
+export const trailingBlanks = (month: Month) => (7 - ((leadingBlanks(month) + datesIn(month).length) % 7)) % 7;
