@@ -5,9 +5,12 @@ import { ZodBody, ZodValidationPipe } from '../../platform/validation/zod.pipe';
 import { PunchService } from './punch.service';
 import { RosterService } from './roster.service';
 import { DailyService } from './daily.service';
+import { RegularizationService } from './regularization.service';
 import {
-  assignRosterSchema, dailyAttendanceSchema, punchRangeSchema, punchSchema,
-  type AssignRosterInput, type DailyAttendanceInput, type PunchInput, type PunchRangeInput,
+  assignRosterSchema, dailyAttendanceSchema, listRegularizationsSchema, punchRangeSchema, punchSchema,
+  regularizationDecisionSchema, requestRegularizationSchema,
+  type AssignRosterInput, type DailyAttendanceInput, type ListRegularizationsInput, type PunchInput, type PunchRangeInput,
+  type RegularizationDecisionInput, type RequestRegularizationInput,
 } from './attendance.dto';
 import type { AuthedRequest } from '../../platform/auth/authed-request';
 
@@ -25,6 +28,7 @@ export class AttendanceController {
     private readonly punches: PunchService,
     private readonly rosters: RosterService,
     private readonly dailyBoard: DailyService,
+    private readonly corrections: RegularizationService,
   ) {}
 
   /** Your punch card: today's attendance day, and whether the next punch is in or out. */
@@ -48,6 +52,37 @@ export class AttendanceController {
   @Get('daily')
   daily(@Req() req: AuthedRequest, @Query(new ZodValidationPipe(dailyAttendanceSchema)) input: DailyAttendanceInput) {
     return this.dailyBoard.board(actorOrThrow(req), input);
+  }
+
+  /** Corrections you may see: your own, and your scope's (ATT-05). */
+  @Get('regularizations')
+  regularizations(@Req() req: AuthedRequest, @Query(new ZodValidationPipe(listRegularizationsSchema)) filter: ListRegularizationsInput) {
+    return this.corrections.list(actorOrThrow(req), filter);
+  }
+
+  /** Ask for a missed punch on your own day to be put right. */
+  @Post('regularizations')
+  @RequirePermission('attendance.regularize')
+  requestCorrection(@Req() req: AuthedRequest, @ZodBody(requestRegularizationSchema) input: RequestRegularizationInput) {
+    return this.corrections.request(actorOrThrow(req), input);
+  }
+
+  @Post('regularizations/:id/decision')
+  @RequirePermission('attendance.approve')
+  @HttpCode(200)
+  decideCorrection(
+    @Req() req: AuthedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @ZodBody(regularizationDecisionSchema) input: RegularizationDecisionInput,
+  ) {
+    return this.corrections.decide(actorOrThrow(req), id, input);
+  }
+
+  @Post('regularizations/:id/cancel')
+  @RequirePermission('attendance.regularize')
+  @HttpCode(200)
+  cancelCorrection(@Req() req: AuthedRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.corrections.cancel(actorOrThrow(req), id);
   }
 
   @Get('employees/:employeeId/days')

@@ -157,6 +157,24 @@ export function attendanceDayEnds(date: IstDate, shiftOn: ShiftResolver): Date {
   return new Date(istMidnight(next).getTime() + minute * 60_000);
 }
 
+/**
+ * A clock time stated for an attendance day, as the instant that is filed under
+ * that day: on the date itself, or the morning after. A night shift's "out at
+ * 06:00" is the next morning; a day worker's "out at 00:40" after a long
+ * evening is too. Null when neither instant belongs to the day, such as 15:00
+ * for a night shift, which falls in the gap between two nights.
+ *
+ * It uses the same boundary punches are filed by (attendanceDateOf), so a
+ * correction can never land on a day other than the one it was asked for.
+ */
+export function placeOnDay(date: IstDate, minute: number, shiftOn: ShiftResolver): Date | null {
+  for (const day of [date, addDays(date, 1)]) {
+    const at = new Date(istMidnight(day).getTime() + minute * 60_000);
+    if (attendanceDateOf(at, shiftOn) === date) return at;
+  }
+  return null;
+}
+
 /** The instant an IST date begins. */
 export function istMidnight(date: IstDate): Date {
   return new Date(`${date}T00:00:00+05:30`);

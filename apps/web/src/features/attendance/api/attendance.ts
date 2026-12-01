@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
-  AssignRosterInput, CreateShiftInput, DayStatus, HalfOutcome, PunchDirection, PunchInput, UpdateShiftInput,
+  AssignRosterInput, CreateShiftInput, DayStatus, HalfOutcome, PunchDirection, PunchInput,
+  RegularizationDecisionInput, RegularizationStatus, RequestRegularizationInput, UpdateShiftInput,
 } from '@peoplepulse/core';
 import { api } from '@/lib/api';
 
@@ -49,7 +50,7 @@ export interface Punch {
   id: string;
   at: string;
   direction: PunchDirection | null;
-  source: 'WEB' | 'MOBILE' | 'BIOMETRIC' | 'IMPORT';
+  source: 'WEB' | 'MOBILE' | 'BIOMETRIC' | 'IMPORT' | 'REGULARIZED';
 }
 
 export interface LeaveOnHalf {
@@ -77,6 +78,8 @@ export interface AttendanceDay {
   /** Hundredths of a day. */
   payable: number;
   lop: number;
+  /** A correction waiting for a decision; nothing is counted from it until it is approved. */
+  pendingCorrection: { id: string; inAt: string | null; outAt: string | null } | null;
 }
 
 export interface PunchStatus {
@@ -156,6 +159,51 @@ export function usePunch() {
     onSettled: () => void qc.invalidateQueries({ queryKey: ['attendance'] }),
   });
 }
+
+// --- Missed-punch corrections (ATT-05) ---------------------------------------
+
+export interface Correction {
+  id: string;
+  employee: { id: string; empCode: string; name: string };
+  date: string;
+  inAt: string | null;
+  outAt: string | null;
+  reason: string;
+  status: RegularizationStatus;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  canDecide: boolean;
+  canCancel: boolean;
+}
+
+export function useCorrections(status?: RegularizationStatus, enabled = true) {
+  return useQuery({
+    queryKey: ['attendance', 'corrections', status ?? 'all'],
+    queryFn: () => api.get<Correction[]>(`/attendance/regularizations${status ? `?status=${status}` : ''}`),
+    enabled,
+  });
+}
+
+/** Corrections this user may decide now: the sidebar's count and the Approvals page's list. */
+export function useCorrectionsToDecide(enabled: boolean) {
+  return useQuery({
+    queryKey: ['attendance', 'corrections', 'PENDING'],
+    queryFn: () => api.get<Correction[]>('/attendance/regularizations?status=PENDING'),
+    enabled,
+    select: (rows) => rows.filter((r) => r.canDecide),
+  });
+}
+
+export const useRequestCorrection = () =>
+  useAttendanceMutation((input: RequestRegularizationInput) => api.post<Correction>('/attendance/regularizations', input));
+
+export const useDecideCorrection = () =>
+  useAttendanceMutation(({ id, ...input }: { id: string } & RegularizationDecisionInput) =>
+    api.post<Correction>(`/attendance/regularizations/${id}/decision`, input));
+
+export const useCancelCorrection = () =>
+  useAttendanceMutation((id: string) => api.post<Correction>(`/attendance/regularizations/${id}/cancel`));
 
 // --- The daily dashboard (ATT-08) --------------------------------------------
 

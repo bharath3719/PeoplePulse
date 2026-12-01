@@ -28,6 +28,19 @@ export function visibleEmployees(actor: Actor): SQL | undefined {
   return conditions.length > 0 ? or(...conditions) : sql`false`;
 }
 
+/**
+ * Deciding someone's correction (ATT-05): your direct reports with
+ * `attendance.view.team`, or anyone with `attendance.view.all`, and
+ * `attendance.approve` either way. Never your own, whatever you hold: a
+ * correction you approve for yourself is pay you chose not to lose, as with
+ * leave.
+ */
+export function mayDecideAttendance(actor: Actor, subject: Pick<Employee, 'id' | 'managerId'>): boolean {
+  if (!can(actor, 'attendance.approve') || subject.id === actor.employeeId) return false;
+  const scope = resolveScope(actor, SCOPES.attendance);
+  return scope.kind === 'all' || (scope.kind === 'team' && subject.managerId === scope.managerEmployeeId);
+}
+
 /** An employee whose attendance the actor may see, or a 404 — the same 404 wherever they really are. */
 export async function findVisibleEmployee(
   tx: TenantDatabase, actor: Actor, employeeId: string, opts: { lock?: boolean } = {},

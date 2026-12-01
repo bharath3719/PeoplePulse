@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { formatDate, today } from '@/features/leave/format';
 import { useAttendanceDays, type AttendanceDay, type Punch } from './api/attendance';
 import { describeShift, punchTime } from './format';
+import { CorrectDay } from './CorrectDay';
 import { STATUS_LABEL, STATUS_SHORT, STATUS_TONE, describeLeave, describeTiming, explainDay } from './day-status';
 
 /**
@@ -24,7 +25,11 @@ import { STATUS_LABEL, STATUS_SHORT, STATUS_TONE, describeLeave, describeTiming,
  * that can still take punches is not judged: today without a punch reads
  * "No punches yet", never "Absent".
  */
-export function AttendanceMonth({ employeeId }: { employeeId: string }) {
+export function AttendanceMonth({ employeeId, canCorrect = false }: {
+  employeeId: string;
+  /** Your own calendar, with `attendance.regularize`: a past day offers to be put right (ATT-05). */
+  canCorrect?: boolean;
+}) {
   const t = today();
   const [month, setMonth] = useState<Month>(monthOf(t));
   const [picked, setPicked] = useState<string | null>(null);
@@ -110,7 +115,7 @@ export function AttendanceMonth({ employeeId }: { employeeId: string }) {
       </div>
 
       {picked ? (
-        <DayDetail date={picked} day={byDate.get(picked)} isToday={picked === t} future={picked > t} />
+        <DayDetail date={picked} day={byDate.get(picked)} isToday={picked === t} future={picked > t} canCorrect={canCorrect} />
       ) : (
         <p className="text-xs text-muted-foreground">Pick a day to see why it counts as it does, and each punch.</p>
       )}
@@ -239,6 +244,7 @@ function DayCell({
             {halfLeave && <span className="block truncate text-brand-soft-foreground">½ {halfLeave}</span>}
             {span && <span className="figures block font-medium text-foreground/80">{span}</span>}
             {day && day.lateMinutes > 0 && <span className="figures block text-warning">Late {formatDuration(day.lateMinutes)}</span>}
+            {day?.pendingCorrection && <span className="block truncate text-muted-foreground">Correction asked</span>}
             {waiting && isToday && <span className="block text-muted-foreground/70">No punches yet</span>}
           </span>
           {/* A seventh of a phone: a letter for the day, its first punch. Picking the day says the rest. */}
@@ -258,15 +264,17 @@ const SOURCE: Record<Punch['source'], string> = {
   MOBILE: 'mobile',
   BIOMETRIC: 'device',
   IMPORT: 'imported',
+  REGULARIZED: 'corrected',
 };
 
 function DayDetail({
-  date, day, isToday, future,
+  date, day, isToday, future, canCorrect,
 }: {
   date: string;
   day: AttendanceDay | undefined;
   isToday: boolean;
   future: boolean;
+  canCorrect: boolean;
 }) {
   const chip = chipOf(day);
   const why = day ? explainDay(day) : null;
@@ -298,6 +306,11 @@ function DayDetail({
             </li>
           ))}
         </ul>
+      )}
+      {day && (day.pendingCorrection || (canCorrect && !future && day.status !== 'NOT_EMPLOYED')) && (
+        <div className="pt-1">
+          <CorrectDay key={date} day={day} mine={canCorrect} />
+        </div>
       )}
     </div>
   );

@@ -78,6 +78,7 @@ DECLARE
     'shift',
     'roster_assignment',
     'punch_event',
+    'regularization_request',
     'audit_log'
   ];
 BEGIN

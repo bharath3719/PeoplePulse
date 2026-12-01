@@ -71,6 +71,13 @@
       "when": 1796154348581,
       "tag": "0009_day_thresholds",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796155639286,
+      "tag": "0010_regularization",
+      "breakpoints": true
     }
   ]
 }

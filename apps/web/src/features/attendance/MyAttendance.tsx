@@ -18,7 +18,7 @@ import { describeShift } from './format';
  * the date on the calendar.
  */
 export function MyAttendance() {
-  const { session } = usePermissions();
+  const { session, can } = usePermissions();
   const navigate = useNavigate();
   const employeeId = session?.employeeId ?? null;
 
@@ -45,7 +45,7 @@ export function MyAttendance() {
       ) : (
         <>
           <PunchCard />
-          <AttendanceMonth employeeId={employeeId} />
+          <AttendanceMonth employeeId={employeeId} canCorrect={can('attendance.regularize')} />
         </>
       )}
     </div>

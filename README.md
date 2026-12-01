@@ -2,7 +2,7 @@
 
 Cloud HRMS for Indian SMBs (10–200 employees). Core HR, Attendance, Leave, India-statutory Payroll, ATS, Performance, and L&D in one multi-tenant platform.
 
-**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — is under way:** shifts, rosters, punching in and out from the browser, each day derived to present, half, absent or leave, and a daily dashboard of who is in. 394 tests green.
+**Status: Slice 1 is built and runs end to end, and Slice 2 — Leave — is built.** Company signup → login → two-factor authentication → inviting users → managing their access (roles, removal, two-factor reset) → company switcher → employee master (create, list, detail, edit, bank details, Excel import) → org structure → company settings, on an RLS-isolated tenant. Then leave: types, holidays, weekly offs, accruals, apply → approve → cancel, and closing the year (carry forward, encash, lapse), on an append-only ledger; employees sign in as themselves. **Slice 3 — Attendance — is under way:** shifts, rosters, punching in and out from the browser, each day derived to present, half, absent or leave, a daily dashboard of who is in, and corrections for missed punches. 403 tests green.
 
 ---
 
@@ -49,6 +49,7 @@ Two rules that are not negotiable, because violating either is a compliance defe
 - [ADR-008](docs/decisions/ADR-008-closing-a-leave-year.md) — closing a leave year: **carry → encash → lapse by per-type limits**, as a re-runnable close that reports what it will not guess at.
 - [ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md) — shifts, rosters, punches: **a punch is append-only and timed by the server, and belongs to the nearer shift**; a roster's weekly offs are leave's too.
 - [ADR-010](docs/decisions/ADR-010-day-derivation.md) — day derivation: **what a day comes to is derived when it is read, never stored while its month is open**; a day is two halves, and pay follows from them.
+- [ADR-011](docs/decisions/ADR-011-missed-punch-corrections.md) — missed-punch corrections: **approval adds a punch, marked as a correction, beside the real ones**; times are placed on the day by the rule that files punches.
 - [ENGINEERING-STANDARDS.md](docs/ENGINEERING-STANDARDS.md) — RBAC by permission (never by role), structure, styling, testing.
 - [OPEN.md](docs/decisions/OPEN.md) — **everything still undecided**, grouped by what it blocks. Nothing blocks the slices built so far; the next gate is the first deploy (D-6).
 
@@ -58,7 +59,7 @@ Two rules that are not negotiable, because violating either is a compliance defe
 npm install
 cp .env.example .env          # fill in your Postgres password
 npm run db:migrate            # schema + RLS policies + the peoplepulse_app role
-npm test                      # 394 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 33 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
+npm test                      # 403 tests, incl. 16 tenant-isolation + 29 leave + 14 year-end + 39 attendance + 22 employee-edit/delete + 5 switcher + 42 invitation/access/employee-link + 21 sign-in/MFA + 3 mail + 5 rate-limit, on a real DB
 
 npm run dev:api               # :3000/api/v1
 npm run dev:web               # :5173, proxies /api to the API
@@ -307,9 +308,10 @@ optional holidays (D-22); a holiday added after a request does not re-price it (
 
 Built so far: shifts, rosters, and punching in and out from the browser (ATT-02, ATT-04, TR-10;
 [ADR-009](docs/decisions/ADR-009-shifts-rosters-punches.md)); each day derived to present, half, absent or leave
-(TR-11, [ADR-010](docs/decisions/ADR-010-day-derivation.md)); and the daily dashboard (ATT-08). Web: **Attendance**
-(punch card and your month as a calendar), **Daily attendance**, **Shifts**, and an Attendance tab on each
-employee's profile with their roster and month.
+(TR-11, [ADR-010](docs/decisions/ADR-010-day-derivation.md)); the daily dashboard (ATT-08); and missed-punch
+corrections (ATT-05, [ADR-011](docs/decisions/ADR-011-missed-punch-corrections.md)). Web: **Attendance** (punch card
+and your month as a calendar, where a day can be put right), **Daily attendance**, **Approvals** for corrections as
+well as leave, **Shifts**, and an Attendance tab on each employee's profile with their roster and month.
 
 **A shift is two numbers,** start and end in minutes past IST midnight. One that ends at or before it starts runs
 overnight, and there is no separate night flag to disagree with the times. Each company has one default shift for
@@ -364,12 +366,27 @@ handful of queries. While today is going, nobody is "absent": someone due in wit
 shift's start and grace have passed, and "not due yet" before that. The date and filter live in the URL. Home gets
 the same four numbers, with the people not in yet named.
 
+**A missed punch is put right by a correction** (ATT-05, [ADR-011](docs/decisions/ADR-011-missed-punch-corrections.md)).
+On your own calendar, any past day offers "Put this day right": the time you came in or left, and what happened.
+Your manager approves or refuses it under Approvals. Four rules:
+
+- **Approval adds punches; it edits none.** Each stated time becomes a punch with source `REGULARIZED` that names
+  its request, beside the real ones. The day re-derives on its next read, so a missed punch becomes a full day with
+  no recompute, and the muster roll can show which punches were corrections.
+- **Times are clock times, placed on the day by the rule that files punches.** A night shift's "left at 06:00" is
+  the morning after without anyone saying so, and a correction can never land on another day. A time that hasn't
+  happened yet is refused.
+- **Nobody decides their own**, whatever they hold. A manager decides for their reports, and `attendance.view.all`
+  for anyone. Outside your scope a request is a 404.
+- **One pending per day, decided once.** A partial unique index allows one waiting correction per day, and another
+  unique index means two approvers pressing together write its punch once.
+
 ### Still to come in Slice 3
 
-Missed-punch requests (ATT-05) and the month lock payroll will read (ATT-09).
-Open questions are in [OPEN.md](docs/decisions/OPEN.md)
-§"Raised by Slice 3": alternate-Saturday offs (D-27), managers rostering their teams (D-28), and whether the
-midpoint rule is enough (D-29). The geo-fenced selfie punch waits on hosting, storage and the mobile app.
+The month lock payroll will read (ATT-09). Open questions are in [OPEN.md](docs/decisions/OPEN.md)
+§"Raised by Slice 3": alternate-Saturday offs (D-27), managers rostering their teams (D-28), whether the
+midpoint rule is enough (D-29), gross or net hours (D-30), and how far back a correction may go (D-31). The
+geo-fenced selfie punch waits on hosting, storage and the mobile app.
 
 ## Why the foundation matters more than it looks
 

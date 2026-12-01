@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { istDate, type IstDate } from '../date/india';
 import {
-  attendanceDayEnds, defaultDayThresholds, parseClock, type ShiftResolver, type ShiftTimes,
+  attendanceDayEnds, defaultDayThresholds, parseClock, placeOnDay, type ShiftResolver, type ShiftTimes,
 } from './shift';
 import { deriveDay, leaveOn, tallyDays, type DayFacts, type DayShift, type LeaveOnHalf } from './day';
 import { createShiftSchema, updateShiftSchema } from '../validation/attendance';
@@ -200,6 +200,29 @@ describe('when a day is judged', () => {
     // Night on the 13th, day shift from the 14th: the 14th's 08:45 arrival is the 14th's.
     const change: ShiftResolver = (date: IstDate) => (date === '2026-07-13' ? NIGHT : DAY);
     expect(attendanceDayEnds(d, change)).toEqual(ist('2026-07-14 07:45'));
+  });
+});
+
+describe('placing a stated time on a day (ATT-05)', () => {
+  const d = istDate('2026-07-13');
+  const always = (s: ShiftTimes | null): ShiftResolver => () => s;
+
+  it('puts a day worker\'s times on the date, and a late-night departure on the morning after', () => {
+    expect(placeOnDay(d, parseClock('09:30'), always(DAY))).toEqual(ist('2026-07-13 09:30'));
+    expect(placeOnDay(d, parseClock('18:30'), always(DAY))).toEqual(ist('2026-07-13 18:30'));
+    expect(placeOnDay(d, parseClock('00:40'), always(DAY))).toEqual(ist('2026-07-14 00:40'));
+  });
+
+  it('puts a night shift\'s departure on the morning after', () => {
+    expect(placeOnDay(d, parseClock('22:05'), always(NIGHT))).toEqual(ist('2026-07-13 22:05'));
+    expect(placeOnDay(d, parseClock('06:00'), always(NIGHT))).toEqual(ist('2026-07-14 06:00'));
+  });
+
+  it('finds no place for a time that belongs to the days either side', () => {
+    // Night on the 13th, days from the 14th: the 13th runs 14:00 to 07:45 the next morning.
+    const change: ShiftResolver = (date: IstDate) => (date <= '2026-07-13' ? NIGHT : DAY);
+    expect(placeOnDay(d, parseClock('10:00'), change)).toBeNull();
+    expect(placeOnDay(d, parseClock('07:30'), change)).toEqual(ist('2026-07-14 07:30'));
   });
 });
 

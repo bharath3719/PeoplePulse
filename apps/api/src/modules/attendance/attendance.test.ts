@@ -5,7 +5,7 @@ import type { ConfigService } from '@nestjs/config';
 import { eq, sql } from 'drizzle-orm';
 import {
   getDb, closeDb, withTenant, withPurgeMode, assertRlsEnforced,
-  tenant, user, location, punchEvent, rosterAssignment, shift,
+  tenant, user, location, punchEvent, regularizationRequest, rosterAssignment, shift,
   type Database, type Employee,
 } from '@peoplepulse/db';
 import {
@@ -22,6 +22,7 @@ import { ShiftService } from './shift.service';
 import { RosterService } from './roster.service';
 import { PunchService } from './punch.service';
 import { DailyService } from './daily.service';
+import { RegularizationService } from './regularization.service';
 
 /**
  * Attendance — shifts, rosters, punches — against a real database.
@@ -63,6 +64,7 @@ let shifts: ShiftService;
 let rosters: RosterService;
 let punches: PunchService;
 let daily: DailyService;
+let corrections: RegularizationService;
 let employees: EmployeeService;
 let leave: LeaveService;
 let ledger: LeaveLedgerService;
@@ -135,6 +137,7 @@ beforeAll(async () => {
   rosters = new RosterService(db, audit);
   punches = new PunchService(db, () => now ?? new Date());
   daily = new DailyService(db, () => now ?? new Date());
+  corrections = new RegularizationService(db, audit, () => now ?? new Date());
   employees = new EmployeeService(db, audit, pii);
   leave = new LeaveService(db, audit);
   ledger = new LeaveLedgerService(db, audit);
@@ -599,6 +602,120 @@ describeIfDb('the daily dashboard (ATT-08)', () => {
 
     const globexBoard = await boardAt(actorIn(globex, HR, null), '2026-11-10 12:00', '2026-11-09');
     expect(globexBoard.people.some((r) => r.employee.id === report.id)).toBe(false);
+  });
+});
+
+describeIfDb('putting a missed punch right (ATT-05)', () => {
+  async function punchAt(person: Employee, wallClock: string, direction: 'IN' | 'OUT') {
+    now = ist(wallClock);
+    try {
+      await punches.punch(as(person), { direction });
+    } finally {
+      now = null;
+    }
+  }
+
+  async function dayOf(person: Employee, date: string) {
+    now = ist('2026-11-30 12:00');
+    try {
+      return (await punches.days(hr(), person.id, { from: date, to: date }))[0]!;
+    } finally {
+      now = null;
+    }
+  }
+
+  it('turns a missed punch into a full day once a correction is approved, by adding a punch beside the real one', async () => {
+    const lead = await hire(acme, { firstName: 'Lead' });
+    const ravi = await hire(acme, { managerId: lead.id });
+    await punchAt(ravi, '2026-11-16 09:28', 'IN');
+    expect(await dayOf(ravi, '2026-11-16')).toMatchObject({ status: 'MISSED_PUNCH', lop: 100 });
+
+    const request = await corrections.request(as(ravi), { date: '2026-11-16', outTime: '18:30', reason: 'Forgot to punch out' });
+    expect(request).toMatchObject({ status: 'PENDING', inAt: null, outAt: ist('2026-11-16 18:30').toISOString(), canCancel: true, canDecide: false });
+    // Waiting is not the same as approved: the day still counts as it was.
+    expect(await dayOf(ravi, '2026-11-16')).toMatchObject({ status: 'MISSED_PUNCH', pendingCorrection: { id: request.id } });
+
+    const decided = await corrections.decide(as(lead, MANAGER), request.id, { decision: 'APPROVE' });
+    expect(decided).toMatchObject({ status: 'APPROVED', canDecide: false, canCancel: false });
+
+    const day = await dayOf(ravi, '2026-11-16');
+    expect(day).toMatchObject({ status: 'PRESENT', workMinutes: 542, payable: 100, pendingCorrection: null });
+    expect(day.punches.map((p) => [p.direction, p.source])).toEqual([['IN', 'WEB'], ['OUT', 'REGULARIZED']]);
+    const rows = await punchRows(ravi);
+    expect(rows.find((p) => p.source === 'REGULARIZED')).toMatchObject({ regularizationId: request.id });
+  });
+
+  it('places a night shift\'s departure on the morning after, and refuses times that belong to no part of the day', async () => {
+    const ravi = await hire(acme);
+    await rosters.assign(hr(), { employeeId: ravi.id, shiftId: nightShift, effectiveFrom: '2026-11-01', weeklyOffDays: [0] });
+
+    const night = await corrections.request(as(ravi), { date: '2026-11-17', inTime: '22:05', outTime: '06:00', reason: 'Device was down' });
+    expect(night).toMatchObject({ inAt: ist('2026-11-17 22:05').toISOString(), outAt: ist('2026-11-18 06:00').toISOString() });
+    await corrections.cancel(as(ravi), night.id);
+
+    // From the 18th he is on days. The night of the 17th now ends at 07:45 the next
+    // morning (midway to 09:30), so 10:00 is the 18th's either way, never the 17th's.
+    await rosters.assign(hr(), { employeeId: ravi.id, shiftId: generalShift, effectiveFrom: '2026-11-18', weeklyOffDays: [0] });
+    expect(await refusal(corrections.request(as(ravi), { date: '2026-11-17', inTime: '10:00', reason: 'Odd hours' })))
+      .toMatchObject({ status: 400, fields: ['inTime'] });
+    // A correction is of something that happened.
+    expect(await refusal(corrections.request(as(ravi), { date: '2099-01-05', inTime: '22:00', reason: 'Ahead of time' })))
+      .toMatchObject({ status: 400, fields: ['inTime'] });
+  });
+
+  it('is never decided by the person it is for, and outside your team it does not exist', async () => {
+    const lead = await hire(acme, { firstName: 'Lead' });
+    const report = await hire(acme, { managerId: lead.id });
+    const stranger = await hire(acme);
+
+    const own = await corrections.request(as(lead, MANAGER), { date: '2026-11-18', inTime: '09:30', reason: 'Badge left at home' });
+    expect(await refusal(corrections.decide(as(lead, [...MANAGER, 'attendance.view.all']), own.id, { decision: 'APPROVE' })))
+      .toMatchObject({ status: 403, code: 'OWN_CORRECTION' });
+
+    const theirs = await corrections.request(as(report), { date: '2026-11-18', inTime: '09:30', reason: 'Badge left at home' });
+    expect(await refusal(corrections.decide(as(stranger, MANAGER), theirs.id, { decision: 'APPROVE' }))).toMatchObject({ status: 404 });
+    expect(await refusal(corrections.decide(actorIn(globex, HR, null), theirs.id, { decision: 'APPROVE' }))).toMatchObject({ status: 404 });
+
+    const leadSees = await corrections.list(as(lead, MANAGER), { status: 'PENDING' });
+    expect(leadSees.find((r) => r.id === theirs.id)).toMatchObject({ canDecide: true });
+    expect(leadSees.find((r) => r.id === own.id)).toMatchObject({ canDecide: false, canCancel: true });
+    expect((await corrections.list(as(stranger), {})).some((r) => r.id === theirs.id)).toBe(false);
+
+    // HR, company-wide, may decide the lead's.
+    await expect(corrections.decide(hr(), own.id, { decision: 'APPROVE' })).resolves.toMatchObject({ status: 'APPROVED' });
+  });
+
+  it('takes one correction per day at a time, and two approvers pressing together write its punch once', async () => {
+    const ravi = await hire(acme);
+    const first = await corrections.request(as(ravi), { date: '2026-11-19', inTime: '09:30', outTime: '18:30', reason: 'Forgot both' });
+    expect(await refusal(corrections.request(as(ravi), { date: '2026-11-19', outTime: '19:00', reason: 'Again' })))
+      .toMatchObject({ status: 409, code: 'CORRECTION_PENDING' });
+
+    await warmPool(3);
+    const results = await Promise.allSettled([
+      corrections.decide(hr(), first.id, { decision: 'APPROVE' }),
+      corrections.decide(hr(), first.id, { decision: 'APPROVE' }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await punchRows(ravi)).map((p) => p.direction).sort()).toEqual(['IN', 'OUT']);
+    expect(await dayOf(ravi, '2026-11-19')).toMatchObject({ status: 'PRESENT' });
+  });
+
+  it('writes nothing when refused, and says why', async () => {
+    const ravi = await hire(acme);
+    const request = await corrections.request(as(ravi), { date: '2026-11-20', inTime: '09:15', reason: 'Was in early' });
+    await expect(corrections.decide(hr(), request.id, { decision: 'REJECT', note: 'CCTV shows 11:00' }))
+      .resolves.toMatchObject({ status: 'REJECTED', decisionNote: 'CCTV shows 11:00' });
+    expect(await punchRows(ravi)).toHaveLength(0);
+    expect(await refusal(corrections.cancel(as(ravi), request.id))).toMatchObject({ status: 409, code: 'ALREADY_DECIDED' });
+  });
+
+  it('cannot be read across companies, even by asking the table directly', async () => {
+    const ravi = await hire(acme);
+    await corrections.request(as(ravi), { date: '2026-11-23', inTime: '09:30', reason: 'Forgot' });
+    const seenByGlobex = await withTenant(db, globex, (tx) =>
+      tx.select().from(regularizationRequest).where(eq(regularizationRequest.employeeId, ravi.id)));
+    expect(seenByGlobex).toHaveLength(0);
   });
 });
 

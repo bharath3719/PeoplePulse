@@ -3,6 +3,7 @@ import { Tooltip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { usePermissions } from '@/features/auth/permissions';
 import { usePendingDecisions } from '@/features/leave/api/leave';
+import { useCorrectionsToDecide } from '@/features/attendance/api/attendance';
 import { CompanyMenu } from './CompanyMenu';
 import { UserMenu } from './UserMenu';
 import { NAV, mayVisit, type NavItem } from './nav';
@@ -15,7 +16,10 @@ import { NAV, mayVisit, type NavItem } from './nav';
 export function SidebarContent({ collapsed = false }: { collapsed?: boolean }) {
   const { can, canAny } = usePermissions();
   const pending = usePendingDecisions(can('leave.approve'));
-  const counts: Record<string, number | undefined> = { '/leave/approvals': pending.data?.length };
+  const corrections = useCorrectionsToDecide(can('attendance.approve'));
+  // Leave and missed-punch corrections share the Approvals page, and its count.
+  const waiting = (pending.data?.length ?? 0) + (corrections.data?.length ?? 0);
+  const counts: Record<string, number | undefined> = { '/leave/approvals': waiting || undefined };
 
   const groups = NAV
     .map((g) => ({ ...g, items: g.items.filter((i) => mayVisit(i, canAny)) }))

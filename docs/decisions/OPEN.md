@@ -322,12 +322,23 @@ That needs reliable directions, which biometric devices don't always give, and a
 middle of the day. Revisit when a pilot asks for it, or when biometric import (ATT-03) shows how good device
 directions really are.
 
+### D-31 — How far back may a missed punch be corrected, and how often?
+
+Built ([ADR-011](ADR-011-missed-punch-corrections.md)): any day from the join date to today may be corrected, one
+pending request per day, decided by the manager or anyone company-wide. Many Indian companies limit this, either to
+corrections within a few days of the miss or to a cap per month ("three regularizations a month, then it's LOP"), so
+that a habit of not punching costs something. Either rule fits beside the one-pending-per-day check, as a tenant
+setting. The month lock (ATT-09) will be a hard boundary whatever is chosen. Do pilots want a window, a cap, both,
+or neither?
+
 **Built since:** day derivation (TR-11, [ADR-010](ADR-010-day-derivation.md), 2-Dec-2026). Each day is
 derived when it is read, never stored while its month is open, against per-shift full- and half-day thresholds.
-And the daily dashboard (ATT-08): one date across the people you can see, by the same derivation.
+The daily dashboard (ATT-08): one date across the people you can see, by the same derivation. Missed-punch
+corrections (ATT-05, [ADR-011](ADR-011-missed-punch-corrections.md)): approval appends REGULARIZED punches beside the
+real ones.
 
-**Also not in this part of Slice 3, and not decisions so much as work:** regularization
-requests (ATT-05); the month lock that payroll reads (ATT-09, TR-12); late/early
+**Also not in this part of Slice 3, and not decisions so much as work:** the month lock that payroll reads (ATT-09,
+TR-12); HR correcting a day on someone's behalf; late/early
 rules and penalties (ATT-06); overtime (ATT-07); WFH / on-duty (ATT-10); the geo-fenced selfie punch (ATT-01,
 waiting on D-6, D-7 and D-13); biometric devices (ATT-03, Phase 2); and the worker running derivation nightly.
 
@@ -358,4 +369,5 @@ waiting on D-6, D-7 and D-13); biometric devices (ATT-03, Phase 2); and the work
 | — | Phase 1 order; leave model | **Leave before Attendance.** Append-only ledger in **integer hundredths of a day**; debited at approval; half days as sessions. | [ADR-007](ADR-007-leave-is-a-ledger.md) |
 | D-25 | Leave year-end | Per-type **carry → encash → lapse** limits; a re-runnable, previewable close that writes ledger entries and reports what it would not guess at. | [ADR-008](ADR-008-closing-a-leave-year.md) |
 | — | Shifts, rosters, punches | Shift = start/end minutes, overnight when end ≤ start; roster = timeline of start-dated entries that also sets leave's weekly offs; punch = append-only, server-timed, filed under the nearer shift. | [ADR-009](ADR-009-shifts-rosters-punches.md) |
+| — | Missed-punch corrections (ATT-05) | Approval **appends** REGULARIZED punches naming the request, never edits; stated clock times are placed on the day by the punch-filing rule; decided by someone else, one pending per day. | [ADR-011](ADR-011-missed-punch-corrections.md) |
 | — | Day derivation (TR-11) | **No `attendance_day` table while a month is open**: each day is derived when read, as two halves whose outcomes set pay; per-shift full/half-day thresholds; one punch is MISSED_PUNCH; a day is OPEN until it stops taking punches. The month lock stores the answer. Corrects the TRD's nightly table. | [ADR-010](ADR-010-day-derivation.md) |

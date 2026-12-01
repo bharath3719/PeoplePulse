@@ -33,7 +33,7 @@ export const NAV: NavGroup[] = [
     label: null,
     items: [
       { to: '/home', label: 'Home', icon: Home, keywords: ['dashboard', 'today'] },
-      { to: '/leave/approvals', label: 'Approvals', icon: CalendarCheck, permission: 'leave.approve', keywords: ['inbox', 'requests', 'approve'] },
+      { to: '/leave/approvals', label: 'Approvals', icon: CalendarCheck, permission: ['leave.approve', 'attendance.approve'], keywords: ['inbox', 'requests', 'approve', 'correction', 'missed punch'] },
     ],
   },
   {

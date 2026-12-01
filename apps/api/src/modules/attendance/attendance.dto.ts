@@ -2,7 +2,7 @@ import {
   crossesMidnight, formatClock, shiftLengthMinutes,
   type DayStatus, type DerivedDay, type HalfOutcome, type Halves, type LeaveOnHalf, type PunchDirection,
 } from '@peoplepulse/core';
-import type { PunchEvent, Shift } from '@peoplepulse/db';
+import type { PunchEvent, RegularizationRequest, Shift } from '@peoplepulse/db';
 import type { RosterRow } from './attendance-access';
 
 /**
@@ -15,9 +15,30 @@ import type { RosterRow } from './attendance-access';
  */
 export {
   createShiftSchema, updateShiftSchema, assignRosterSchema, punchSchema, punchRangeSchema, dailyAttendanceSchema,
+  requestRegularizationSchema, regularizationDecisionSchema, listRegularizationsSchema,
   type CreateShiftInput, type UpdateShiftInput, type AssignRosterInput, type PunchInput, type PunchRangeInput,
-  type DailyAttendanceInput,
+  type DailyAttendanceInput, type RequestRegularizationInput, type RegularizationDecisionInput,
+  type ListRegularizationsInput,
 } from '@peoplepulse/core';
+
+/** A missed-punch request (ATT-05), with what this caller may do with it. */
+export interface RegularizationView {
+  id: string;
+  employee: { id: string; empCode: string; name: string };
+  /** The attendance day being corrected. */
+  date: string;
+  /** The stated arrival and departure, as instants. A night shift's departure is the morning after. */
+  inAt: string | null;
+  outAt: string | null;
+  reason: string;
+  status: RegularizationRequest['status'];
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  /** The server's answers, re-checked when acted on. */
+  canDecide: boolean;
+  canCancel: boolean;
+}
 
 /** A shift's hours and the rules a day on it is judged by, so a day can say why it came out as it did. */
 export interface ShiftRef {
@@ -127,6 +148,9 @@ export interface AttendanceDayView {
   /** Hundredths of a day, as leave counts: 100, 50 or 0. */
   payable: number;
   lop: number;
+
+  /** A missed-punch correction waiting for a decision (ATT-05). Not counted until it is approved. */
+  pendingCorrection: { id: string; inAt: string | null; outAt: string | null } | null;
 }
 
 export function toDayView(day: {
@@ -137,9 +161,13 @@ export function toDayView(day: {
   leave: Halves<LeaveOnHalf | null>;
   punches: readonly PunchEvent[];
   derived: DerivedDay;
+  pendingCorrection: RegularizationRequest | null;
 }): AttendanceDayView {
-  const { derived } = day;
+  const { derived, pendingCorrection: pending } = day;
   return {
+    pendingCorrection: pending
+      ? { id: pending.id, inAt: pending.inAt?.toISOString() ?? null, outAt: pending.outAt?.toISOString() ?? null }
+      : null,
     date: day.date,
     shift: day.shift ? toShiftRef(day.shift) : null,
     weeklyOff: day.weeklyOff,

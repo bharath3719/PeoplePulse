@@ -4,20 +4,23 @@ import { toIstDate } from '@peoplepulse/core';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { usePermissions } from '@/features/auth/permissions';
+import { CorrectionApprovals } from '@/features/attendance/CorrectionApprovals';
 import { LeaveStatusBadge } from './LeaveStatusBadge';
 import { useDecideLeave, useLeaveRequests, type LeaveRequest } from './api/leave';
 import { describeSpan, formatDate, showDays, thisLeaveYear } from './format';
 
 /**
- * Leave waiting on you (LVE-03, ESS-02). What is offered here is what the server
- * said you may decide; it checks again — scope, balance, and that nobody beat
- * you to it — when you click.
+ * Approvals (LVE-03, ESS-02, ATT-05): leave, and missed-punch corrections,
+ * waiting on you. Each section is there for whoever holds its permission. What
+ * is offered is what the server said you may decide; it checks again (scope,
+ * balance, and that nobody beat you to it) when you click.
  */
 export function LeaveApprovals() {
-  const { session } = usePermissions();
-  const pending = useLeaveRequests({ status: 'PENDING' });
+  const { session, can } = usePermissions();
+  const decidesLeave = can('leave.approve');
+  const pending = useLeaveRequests({ status: 'PENDING' }, decidesLeave);
   const year = thisLeaveYear();
-  const recent = useLeaveRequests({ year });
+  const recent = useLeaveRequests({ year }, decidesLeave);
 
   const waiting = pending.data?.filter((r) => r.canDecide) ?? [];
   const decided = (recent.data ?? [])
@@ -29,19 +32,23 @@ export function LeaveApprovals() {
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Approvals</h1>
-        <p className="text-sm text-muted-foreground">Leave requests waiting for your decision.</p>
+        <p className="text-sm text-muted-foreground">Leave and attendance corrections waiting for your decision.</p>
       </div>
 
-      {pending.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
-      {pending.data && waiting.length === 0 && (
-        <p className="rounded-lg border bg-background px-4 py-8 text-center text-sm text-muted-foreground">
-          Nothing is waiting for you.
-        </p>
+      {decidesLeave && (
+        <section className="space-y-3">
+          <h2 className="text-sm font-medium text-muted-foreground">Leave</h2>
+          {pending.isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+          {pending.data && waiting.length === 0 && (
+            <p className="rounded-lg border bg-background px-4 py-6 text-center text-sm text-muted-foreground">
+              No leave waiting for you.
+            </p>
+          )}
+          {waiting.map((r) => <PendingRequest key={r.id} request={r} />)}
+        </section>
       )}
 
-      <div className="space-y-3">
-        {waiting.map((r) => <PendingRequest key={r.id} request={r} />)}
-      </div>
+      {can('attendance.approve') && <CorrectionApprovals />}
 
       {decided.length > 0 && (
         <section className="space-y-2">

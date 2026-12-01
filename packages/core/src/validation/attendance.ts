@@ -134,3 +134,39 @@ export const dailyAttendanceSchema = z.object({
   date: z.string().date('A date, as YYYY-MM-DD').optional(),
 }).strict();
 export type DailyAttendanceInput = z.infer<typeof dailyAttendanceSchema>;
+
+/**
+ * Ask for a missed punch to be put right (ATT-05): the day, the time you came
+ * in or left (or both) as HH:MM on the clock, and what happened. The server
+ * places each time on the instant filed under that day (core placeOnDay), so a
+ * night shift's 06:00 is the morning after without anyone having to say so.
+ */
+export const requestRegularizationSchema = z.object({
+  date: z.string().date('Pick the day'),
+  inTime: clock.optional(),
+  outTime: clock.optional(),
+  reason: z.string().trim().min(3, 'Say what happened, in a few words').max(500),
+}).strict().superRefine((r, ctx) => {
+  if (!r.inTime && !r.outTime) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['inTime'], message: 'Give the time you came in, the time you left, or both' });
+  }
+});
+export type RequestRegularizationInput = z.infer<typeof requestRegularizationSchema>;
+
+/** Accept or refuse a correction. A refusal says why: it leaves the day short. */
+export const regularizationDecisionSchema = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('APPROVE'), note: z.string().trim().max(500).optional() }).strict(),
+  z.object({
+    decision: z.literal('REJECT'),
+    note: z.string().trim().min(1, 'Say why, so they know what to do next').max(500),
+  }).strict(),
+]);
+export type RegularizationDecisionInput = z.infer<typeof regularizationDecisionSchema>;
+
+export const REGULARIZATION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
+export type RegularizationStatus = (typeof REGULARIZATION_STATUSES)[number];
+
+export const listRegularizationsSchema = z.object({
+  status: z.enum(REGULARIZATION_STATUSES).optional(),
+}).strict();
+export type ListRegularizationsInput = z.infer<typeof listRegularizationsSchema>;

@@ -16,16 +16,21 @@ import { employee } from './employee';
  */
 
 /**
- * Where a punch came from (TR-10). Only WEB is written today; the rest are named
- * now so that a punch's provenance is never a guess when they arrive.
+ * Where a punch came from (TR-10). WEB and REGULARIZED are written today; the
+ * rest are named now so that a punch's provenance is never a guess when they
+ * arrive.
  *
- *   WEB        the ESS portal, ATT-02 — time from the server's clock
- *   MOBILE     the app, ATT-01 — geo-fenced, maybe offline and synced later
- *   BIOMETRIC  a device push, ATT-03
- *   IMPORT     a CSV from a device that cannot push, ATT-03
+ *   WEB          the ESS portal, ATT-02 — time from the server's clock
+ *   MOBILE       the app, ATT-01 — geo-fenced, maybe offline and synced later
+ *   BIOMETRIC    a device push, ATT-03
+ *   IMPORT       a CSV from a device that cannot push, ATT-03
+ *   REGULARIZED  a missed punch supplied by an approved regularization
+ *                request (ATT-05): its time was the employee's to state and an
+ *                approver's to accept, and it names the request it came from
  */
-export const punchSource = pgEnum('punch_source', ['WEB', 'MOBILE', 'BIOMETRIC', 'IMPORT']);
+export const punchSource = pgEnum('punch_source', ['WEB', 'MOBILE', 'BIOMETRIC', 'IMPORT', 'REGULARIZED']);
 export const punchDirection = pgEnum('punch_direction', ['IN', 'OUT']);
+export const regularizationStatus = pgEnum('regularization_status', ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED']);
 
 /**
  * A shift (ATT-04): when someone is due at work. An end at or before the start
@@ -113,6 +118,45 @@ export const rosterAssignment = pgTable('roster_assignment', {
 ]);
 
 /**
+ * A request to put a missed punch right (ATT-05): "I came at 09:30 and forgot
+ * to punch", or "I left at 18:30". The employee states the times; their manager,
+ * or anyone with company-wide attendance and `attendance.approve`, accepts or
+ * refuses. Approval APPENDS punches with source REGULARIZED that name this
+ * request. Nothing already punched is changed, because punches are evidence.
+ *
+ * `attendance_date` is the day being corrected, and each time is placed so that
+ * it is filed under that day (core placeOnDay): a night shift's 06:00 out lands
+ * the morning after.
+ */
+export const regularizationRequest = pgTable('regularization_request', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employee.id, { onDelete: 'cascade' }),
+
+  attendanceDate: date('attendance_date').notNull(),
+  /** The missing arrival, the missing departure, or both. */
+  inAt: timestamp('in_at', { withTimezone: true }),
+  outAt: timestamp('out_at', { withTimezone: true }),
+  reason: text('reason').notNull(),
+
+  status: regularizationStatus('status').notNull().default('PENDING'),
+  decidedByUserId: uuid('decided_by_user_id'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  decisionNote: text('decision_note'),
+
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+}, (t) => [
+  index('regularization_request_tenant_idx').on(t.tenantId, t.status),
+  index('regularization_request_employee_idx').on(t.employeeId, t.attendanceDate),
+  // One open question per day: a second request waits for the first to be decided or withdrawn.
+  uniqueIndex('regularization_request_pending_uq').on(t.employeeId, t.attendanceDate).where(sql`status = 'PENDING'`),
+  check('regularization_request_times_ck', sql`${t.inAt} is not null or ${t.outAt} is not null`),
+  check('regularization_request_order_ck', sql`${t.inAt} is null or ${t.outAt} is null or ${t.inAt} < ${t.outAt}`),
+]);
+
+/**
  * A punch (TR-10). APPEND-ONLY, like leave_txn: a punch is evidence of when
  * someone was at work, and evidence that can be edited is not evidence. A
  * missed or wrong punch is put right by a regularization request (ATT-05) on top
@@ -138,15 +182,24 @@ export const punchEvent = pgTable('punch_event', {
   direction: punchDirection('direction'),
   source: punchSource('source').notNull(),
 
-  /** When the server received it — later than punched_at only for a synced offline punch. */
+  /** For a REGULARIZED punch: the approved request it came from. Its approver is `created_by`. */
+  regularizationId: uuid('regularization_id').references(() => regularizationRequest.id, { onDelete: 'cascade' }),
+
+  /** When the server received it — later than punched_at for a synced offline punch, or a regularized one. */
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   createdBy: uuid('created_by'),
 }, (t) => [
   index('punch_event_tenant_idx').on(t.tenantId),
   index('punch_event_employee_idx').on(t.employeeId, t.punchedAt),
+  // An approval writes each of its punches once, whatever the service does.
+  uniqueIndex('punch_event_regularization_uq').on(t.regularizationId, t.direction).where(sql`regularization_id is not null`),
+  // As text: the enum value is added by the same migration, and Postgres will
+  // not use a new enum value in the transaction that added it.
+  check('punch_event_regularized_ck', sql`(${t.source}::text = 'REGULARIZED') = (${t.regularizationId} is not null)`),
 ]);
 
 export type Shift = typeof shift.$inferSelect;
 export type NewShift = typeof shift.$inferInsert;
 export type RosterAssignment = typeof rosterAssignment.$inferSelect;
 export type PunchEvent = typeof punchEvent.$inferSelect;
+export type RegularizationRequest = typeof regularizationRequest.$inferSelect;

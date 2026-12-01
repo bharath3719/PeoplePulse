@@ -1,7 +1,7 @@
 import { and, asc, eq, gte, inArray, lte, lt } from 'drizzle-orm';
 import {
-  leaveRequest, leaveType, punchEvent,
-  type Employee, type PunchEvent, type TenantDatabase,
+  leaveRequest, leaveType, punchEvent, regularizationRequest,
+  type Employee, type PunchEvent, type RegularizationRequest, type TenantDatabase,
 } from '@peoplepulse/db';
 import {
   addDays, attendanceDateOf, attendanceDayEnds, deriveDay, istMidnight, leaveOn, weekdayOf,
@@ -30,6 +30,8 @@ export interface PersonFacts {
   readonly leave: readonly ApprovedLeave[];
   /** Punches from the range's first midnight to the second midnight after its last day. */
   readonly punches: readonly PunchEvent[];
+  /** Corrections waiting for a decision (ATT-05), shown beside their day and counted for nothing. */
+  readonly pendingCorrections?: readonly RegularizationRequest[];
 }
 
 /** Each day from..to, oldest first, keyed by date. */
@@ -62,7 +64,8 @@ export function deriveDays(facts: PersonFacts, from: IstDate, to: IstDate, now: 
       endsAt: attendanceDayEnds(date, resolve),
       now,
     });
-    days.set(date, toDayView({ date, shift: rostered, weeklyOff, holiday, leave, punches, derived }));
+    const pendingCorrection = facts.pendingCorrections?.find((c) => c.attendanceDate === date) ?? null;
+    days.set(date, toDayView({ date, shift: rostered, weeklyOff, holiday, leave, punches, derived, pendingCorrection }));
   }
   return days;
 }
@@ -79,7 +82,16 @@ export async function loadPersonFacts(
   const holidays = await holidaysBetween(tx, person.locationId, from, to);
   const leave = await approvedLeaveBetween(tx, [person.id], from, to);
   const punches = await punchesBetween(tx, [person.id], from, to);
-  return { employee: person, schedule, holidays, leave: leave.get(person.id) ?? [], punches: punches.get(person.id) ?? [] };
+  const pendingCorrections = await tx.select().from(regularizationRequest).where(and(
+    eq(regularizationRequest.employeeId, person.id),
+    eq(regularizationRequest.status, 'PENDING'),
+    gte(regularizationRequest.attendanceDate, from),
+    lte(regularizationRequest.attendanceDate, to),
+  ));
+  return {
+    employee: person, schedule, holidays,
+    leave: leave.get(person.id) ?? [], punches: punches.get(person.id) ?? [], pendingCorrections,
+  };
 }
 
 /** Approved leave touching from..to, by employee. Pending requests are not leave yet; cancelled ones are not leave at all. */
